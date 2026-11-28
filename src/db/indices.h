@@ -15,6 +15,12 @@ int indexRowidColumn (struct DB *index_db);
 int indexStepSeekNodeCount (struct Node *nodes, int node_count);
 
 /**
+ * How many leading nodes on a PLAN_INDEX_SCAN step are order/group columns
+ * (FUNC_UNITY). Any following nodes are residual filters for the index walk.
+ */
+int indexScanOrderNodeCount (struct Node *nodes, int node_count);
+
+/**
  * Non-zero if predicate is a simple column OP constant comparison whose
  * column exists in the index file (so it can be applied during an index walk).
  */

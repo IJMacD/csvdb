@@ -12,7 +12,7 @@ int executeReverse (
     struct ResultSet *result_set
 );
 
-int executeUnion (
+int executeAppend (
     struct Table *tables,
     struct PlanStep *step,
     struct ResultSet *result_set

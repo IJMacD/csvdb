@@ -249,12 +249,12 @@ int executeQueryPlan (
                 break;
             }
 
-            case PLAN_UNION: {
+            case PLAN_APPEND: {
                 #ifdef DEBUG
-                debugLog(query, "PLAN_UNION");
+                debugLog(query, "PLAN_APPEND");
                 #endif
 
-                result = executeUnion(tables, s, result_set);
+                result = executeAppend(tables, s, result_set);
 
                 break;
             }

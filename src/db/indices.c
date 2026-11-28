@@ -57,6 +57,20 @@ int indexStepSeekNodeCount (struct Node *nodes, int node_count) {
     return 1;
 }
 
+int indexScanOrderNodeCount (struct Node *nodes, int node_count) {
+    if (nodes == NULL || node_count <= 0) {
+        return 0;
+    }
+
+    int i = 0;
+    for (; i < node_count; i++) {
+        if (nodes[i].function != FUNC_UNITY) {
+            break;
+        }
+    }
+    return i;
+}
+
 int predicateSatisfiableFromIndex (
     struct DB *index_db,
     struct Node *predicate
