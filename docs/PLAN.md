@@ -45,7 +45,7 @@ eval beyond the bound). Used for unbounded scans, never-predicates
 
 | | |
 |--|--|
-| **Nodes** | 0 or **1** predicate only. Must be rowid/`FIELD_ROW_INDEX` vs a constant: `=`, `<`, `<=`, `>`, `>=`. EQ/LT/LE also tighten the effective limit. |
+| **Nodes** | 0, **1**, or **2** predicates. Must be rowid/`FIELD_ROW_INDEX` vs a constant: `=`, `<`, `<=`, `>`, `>=`. Two nodes must be a complementary GE/GT + LE/LT pair (BETWEEN). Bounds combine into inclusive start / exclusive end; `limit` then caps the count. |
 | **Limit** | Yes — caps how many rowids are written |
 
 ### `PLAN_PK` / `PLAN_PK_RANGE` (`0x04` / `0x05`)
@@ -114,21 +114,21 @@ No table: push a single empty-join row (constant `SELECT` with no `FROM`).
 
 ### `PLAN_TABLE_ACCESS_ROWID` (`0x10`)
 
-Residual WHERE (or join predicate treated as a filter). Pops the top list,
-clears its count, re-appends rows that pass, pushes the same list back.
+Residual WHERE (or join predicate treated as a filter). Pops the top list
+and pushes a list containing only the rows that pass.
 
 | | |
 |--|--|
-| **Nodes** | 1..N filter predicates, AND-ed (`evaluateOperatorNodeListAND`) |
-| **Limit** | Yes — stop once `limit` rows have been kept |
+| **Nodes** | 1..N filter predicates, AND-ed |
+| **Limit** | Yes — keep at most `limit` matching rows |
 
 ---
 
 ## Joins (POP 1, PUSH 1 with `join_count + 1`)
 
-Join steps pop the current list (left side), build a wider list that
-includes the next table’s rowid column, destroy the old list, and push the
-new one. The next table is `tables[join_count]`.
+Join steps pop the current list (left side) and push a wider list that
+adds the next table’s rowid column. The next table is
+`tables[join_count]`.
 
 ### `PLAN_CROSS_JOIN` (`0x21`)
 
@@ -187,13 +187,12 @@ Per left row, non-unique index seek on the right → 0..N matches. Supports
 
 ### `PLAN_SORT` (`0x30`)
 
-In-place quicksort of the top list (`sortQuick`). Does **not** append
-rowids; it reorders an already-filled list.
+Reorder the top list by the given keys.
 
 | | |
 |--|--|
 | **Nodes** | 1..N sort-key expressions (`alias[0]` holds `ASC`/`DESC`) |
-| **Limit** | Yes — after sorting, truncate `row_count` to `limit` (self-limit for `ORDER BY … LIMIT`) |
+| **Limit** | Yes — keep the first `limit` rows after ordering |
 
 ### `PLAN_REVERSE` (`0x31`)
 
@@ -203,7 +202,7 @@ opposite order).
 | | |
 |--|--|
 | **Nodes** | None |
-| **Limit** | Yes — reverse then truncate to `limit` (`reverseRowList`) |
+| **Limit** | Yes — reverse, then keep the first `limit` rows |
 
 ### `PLAN_SLICE` (`0x32`)
 
@@ -223,7 +222,7 @@ Drop the first *N* rows (or group lists). The offset value is stored in
 | | |
 |--|--|
 | **Nodes** | None |
-| **Limit** | Field holds the **offset count**, not a max row count. For grouped results (multiple group lists on the stack), drops the oldest *N* lists; otherwise rebuilds the top list without the first *N* rows. |
+| **Limit** | Field holds the **offset count**, not a max row count. For grouped results (multiple group lists on the stack), drops the oldest *N* lists; otherwise pops the top list and pushes it without the first *N* rows. |
 
 ### `PLAN_DISTINCT` (`0x34`)
 
@@ -259,17 +258,16 @@ as one whole-set aggregate group (no split).
 | | |
 |--|--|
 | **Nodes** | 0 (whole-set agg) or 1..N group-key expressions |
-| **Limit** | Yes — after bucketing, pop/destroy excess group lists beyond `limit` |
+| **Limit** | Yes — retain at most `limit` group lists |
 
 ### `PLAN_HAVING` (`0x42`)
 
-Filter **group lists** already on the stack (does not pop/push a single
-list). Each list is kept or destroyed based on HAVING predicates
-(aggregates evaluate over the group).
+Filter **group lists** already on the stack. Each list is kept or discarded
+based on HAVING predicates (aggregates evaluate over the group).
 
 | | |
 |--|--|
-| **Stack** | POP N / PUSH M (`M ≤ N`) — compact the `ResultSet` in place |
+| **Stack** | POP N / PUSH M (`M ≤ N`) |
 | **Nodes** | 1..N HAVING predicates, AND-ed |
 | **Limit** | **No** |
 
@@ -339,7 +337,7 @@ single-table residual cases.
 | Step | Stack | Nodes | Limit |
 |------|-------|-------|-------|
 | `TABLE_ACCESS_FULL` | +1 | 0..N filters | yes |
-| `TABLE_SCAN` | +1 | 0–1 rowid bound | yes |
+| `TABLE_SCAN` | +1 | 0–2 rowid bounds | yes |
 | `PK` / `PK_RANGE` | +1 | 1–2 seek + residuals | yes* |
 | `UNIQUE` / `UNIQUE_RANGE` | +1 | 1–2 seek + residuals | yes* |
 | `INDEX_RANGE` | +1 | 1–2 seek + residuals | yes |
@@ -352,7 +350,7 @@ single-table residual cases.
 | `LOOP_JOIN` | 1→1 | 1 join tree | yes |
 | `UNIQUE_JOIN` | 1→1 | 1 join pred | yes |
 | `INDEX_JOIN` | 1→1 | 1 join pred | yes |
-| `SORT` | 1→1 | 1..N sort keys | yes (truncate) |
+| `SORT` | 1→1 | 1..N sort keys | yes |
 | `REVERSE` | 1→1 | — | yes |
 | `SLICE` | 1→1 | — | yes (required) |
 | `OFFSET` | 1→1 or N→M | — | field = offset |
