@@ -68,6 +68,19 @@ static const char *getNodeFieldName(struct Node *node);
 static int index_function_node(struct Query *query);
 
 /**
+ * PLAN_INDEX_SCAN on scan_nodes, with first-table predicates that live in the
+ * index attached as residual filters on the scan. Predicates that need the
+ * base table become PLAN_TABLE_ACCESS_ROWID.
+ */
+static void addIndexScanWithResiduals(
+    struct Plan *plan,
+    struct Query *query,
+    struct Node *scan_nodes,
+    int scan_node_count,
+    struct Node *first_table_preds,
+    int first_table_pred_count);
+
+/**
  * True when predicate is an IN-style OR of EQ arms on one column that has an
  * index (PK / UNIQUE / regular). Multi-source seeks then beat an ordered
  * index scan that filters every row.
@@ -581,7 +594,7 @@ static void addPredicateSource(struct Plan *plan, struct Query *query)
     //
     // Skip for seekable IN-style OR (same-column unique EQ arms): an ordered
     // index scan + residual OR filter walks the whole table (e.g. CALENDAR
-    // ~10M rows). Multi-source unique seeks + UNION + SORT is far cheaper.
+    // ~10M rows). Multi-source unique seeks + APPEND + SORT is far cheaper.
     if (
         skip_index == 0 && query->order_count == 1
         // If we're selecting a lot of rows this optimisation is
@@ -602,17 +615,13 @@ static void addPredicateSource(struct Plan *plan, struct Query *query)
         query->order_nodes[0].function == FUNC_UNITY &&
         findIndex(NULL, table->name, &query->order_nodes[0], INDEX_ANY, NULL))
     {
-        // Add step for Sorted index access
-        addStepWithNode(plan, PLAN_INDEX_SCAN, &query->order_nodes[0]);
-
-        if (predicatesOnFirstTable > 0)
-        {
-            addStepWithNodes(
-                plan,
-                PLAN_TABLE_ACCESS_ROWID,
-                query->predicate_nodes,
-                predicatesOnFirstTable);
-        }
+        addIndexScanWithResiduals(
+            plan,
+            query,
+            &query->order_nodes[0],
+            1,
+            query->predicate_nodes,
+            predicatesOnFirstTable);
 
         addJoinStepsIfRequired(plan, query);
 
@@ -649,12 +658,11 @@ static void addPredicateSource(struct Plan *plan, struct Query *query)
                 INDEX_ANY,
                 NULL))
         {
-
-            addStepWithNode(plan, PLAN_INDEX_SCAN, &query->group_nodes[0]);
-
-            addStepWithNodes(
+            addIndexScanWithResiduals(
                 plan,
-                PLAN_TABLE_ACCESS_ROWID,
+                query,
+                &query->group_nodes[0],
+                1,
                 query->predicate_nodes,
                 predicatesOnFirstTable);
 
@@ -729,7 +737,7 @@ static void addPredicateSource(struct Plan *plan, struct Query *query)
     // Special case if the only predicate is an OR of unique same-column EQ
     // arms (as produced by IN (...)). Multiple SOURCE steps each push their
     // own row list; SORT/REVERSE/SLICE only operate on the top list, so with
-    // ORDER BY or LIMIT/OFFSET we UNION those lists first. Without an index
+    // ORDER BY or LIMIT/OFFSET we APPEND those lists first. Without an index
     // on the IN column, prefer a single filter (+ SORT) instead of N full
     // scans. Cross-column or non-EQ OR must use a single filter — multi-source
     // would duplicate rows that match more than one arm.
@@ -740,7 +748,7 @@ static void addPredicateSource(struct Plan *plan, struct Query *query)
         isSameColumnEqOr(&query->predicate_nodes[0]) &&
         (!have_order_by ||
          isSeekableSameColumnEqOr(query, &query->predicate_nodes[0])) &&
-        // UNIQUE × N + UNION × (N-1) + SORT/SLICE/SELECT must fit the plan.
+        // UNIQUE × N + APPEND × (N-1) + SORT/SLICE/SELECT must fit the plan.
         plan->step_count +
                 query->predicate_nodes[0].child_count * 2 + 3 <
             MAX_PLAN_STEPS)
@@ -802,7 +810,7 @@ static void addPredicateSource(struct Plan *plan, struct Query *query)
             // Collapse N source lists into one before SORT/REVERSE/SLICE.
             for (int i = 1; i < arm_count; i++)
             {
-                addStep(plan, PLAN_UNION);
+                addStep(plan, PLAN_APPEND);
             }
             if (have_order_by)
             {
@@ -1490,20 +1498,19 @@ static void addLimitStepIfRequired(struct Plan *plan, struct Query *query)
             return;
         }
 
-        // PLAN_SORT / PLAN_UNION cannot self-limit (UNION ignores step->limit)
-        if (prev->type != PLAN_SORT && prev->type != PLAN_UNION)
+        // PLAN_APPEND ignores step->limit (just concatenates two lists).
+        if (prev->type == PLAN_APPEND)
         {
-            // If there's no previous limit or the limit was higher than
-            // necessary we'll set our limit.
-            if (prev->limit == -1 || prev->limit > limit)
-            {
-                prev->limit = limit;
-            }
+            addStepWithLimit(plan, PLAN_SLICE, limit);
             return;
         }
 
-        // We need to add explicit step
-        addStepWithLimit(plan, PLAN_SLICE, limit);
+        // If there's no previous limit or the limit was higher than
+        // necessary we'll set our limit. PLAN_SORT truncates after ordering.
+        if (prev->limit == -1 || prev->limit > limit)
+        {
+            prev->limit = limit;
+        }
     }
 }
 
@@ -1771,7 +1778,7 @@ static int applySortLogic(
     // These assumptions work if the rows are from exactly one table, they can
     // however be from additional tables if they are uniquely joined to the
     // first table.
-    // Multi-source IN/OR plans UNION lists in arm order, which is not the
+    // Multi-source IN/OR plans APPEND lists in arm order, which is not the
     // ORDER BY order even when each seek uses the sort index — always SORT.
     if (sorts_added > 0 && countPlanSourceSteps(plan) > 1)
     {
@@ -1814,7 +1821,7 @@ static int applySortLogic(
 
             if (predicate->function == FUNC_UNITY)
             {
-                // INDEX SCAN just takes a single node, not a predicate
+                // INDEX SCAN leading nodes are UNITY order/group columns
                 left = predicate;
             }
             else if (predicate->child_count == 2)
@@ -1856,8 +1863,10 @@ static int applySortLogic(
             {
                 // Seek/scan column matches primary sort. Trailing ORDER BY
                 // columns on this INDEX SCAN step must share direction.
+                // Residuals after the UNITY order nodes do not count.
                 int check_count = first_step->type == PLAN_INDEX_SCAN
-                    ? first_step->node_count
+                    ? indexScanOrderNodeCount(
+                          first_step->nodes, first_step->node_count)
                     : 1;
 
                 for (int i = 1; i < check_count && i < sorts_added; i++)
@@ -2103,11 +2112,12 @@ static void checkCoveringIndex(
         return;
     }
 
-    // Leading nodes are seek bounds (1, or 2 for BETWEEN); any further nodes
-    // are residual filters already known to reference index columns.
-    int seek_count = indexStepSeekNodeCount(
-        firstStep->nodes, firstStep->node_count);
-    if (seek_count < 1)
+    // Leading nodes: seek bounds (INDEX_RANGE/UNIQUE) or UNITY order columns
+    // (INDEX_SCAN). Any further nodes are residual filters on index columns.
+    int lead_count = firstStep->type == PLAN_INDEX_SCAN
+        ? indexScanOrderNodeCount(firstStep->nodes, firstStep->node_count)
+        : indexStepSeekNodeCount(firstStep->nodes, firstStep->node_count);
+    if (lead_count < 1)
     {
         return;
     }
@@ -2135,7 +2145,7 @@ static void checkCoveringIndex(
 
     // Residual filter columns must exist in the index (planner should have
     // ensured this; re-check so covering never evaluates against missing cols).
-    for (int i = seek_count; i < firstStep->node_count; i++)
+    for (int i = lead_count; i < firstStep->node_count; i++)
     {
         const char *filter_col = getNodeFieldName(&firstStep->nodes[i]);
         if (getFieldIndex(db, filter_col) < 0)
@@ -2194,21 +2204,12 @@ static void checkCoveringIndex(
 
     // Success!
 
-    // If we were going to do an INDEX SCAN then it can simply be swapped for a
-    // TABLE SCAN
+    // INDEX SCAN of a covering index → read the index file directly.
+    // Residual filters (if any) become TABLE ACCESS FULL predicates on that
+    // file; without residuals a plain TABLE SCAN preserves index order.
     if (firstStep->type == PLAN_INDEX_SCAN)
     {
-        if (firstStep->nodes != NULL)
-        {
-            for (int j = 0; j < firstStep->node_count; j++)
-            {
-                freeNode(&firstStep->nodes[j]);
-            }
-            free(firstStep->nodes);
-            firstStep->nodes = NULL;
-        }
-        firstStep->type = PLAN_TABLE_SCAN;
-        firstStep->node_count = 0;
+        int residual_count = firstStep->node_count - lead_count;
 
         // This is mainly for EXPLAIN
         char table_name[MAX_TABLE_LENGTH + MAX_FIELD_LENGTH + 3];
@@ -2221,6 +2222,63 @@ static void checkCoveringIndex(
         table_name[MAX_TABLE_LENGTH - 1] = '\0';
         strcpy(q->tables[0].name, table_name);
         strcpy(q->tables[0].alias, table_name);
+
+        if (residual_count > 0)
+        {
+            struct Node *residuals = malloc(
+                sizeof(*residuals) * (size_t)residual_count);
+            for (int j = 0; j < residual_count; j++)
+            {
+                clearNode(&residuals[j]);
+                copyNodeTree(
+                    &residuals[j], &firstStep->nodes[lead_count + j]);
+                memcpy(
+                    residuals[j].alias,
+                    firstStep->nodes[lead_count + j].alias,
+                    sizeof(residuals[j].alias));
+
+                // Remap filter column indexes into the index file now.
+                if (
+                    (residuals[j].function & MASK_FUNC_FAMILY) ==
+                        FUNC_FAM_OPERATOR &&
+                    residuals[j].child_count >= 1)
+                {
+                    const char *field_name = getNodeFieldName(&residuals[j]);
+                    int field_index = getFieldIndex(db, field_name);
+                    if (field_index >= 0)
+                    {
+                        residuals[j].children[0].field.index = field_index;
+                    }
+                }
+            }
+
+            for (int j = 0; j < firstStep->node_count; j++)
+            {
+                freeNode(&firstStep->nodes[j]);
+            }
+            free(firstStep->nodes);
+
+            firstStep->nodes = residuals;
+            firstStep->node_count = residual_count;
+            firstStep->type = PLAN_TABLE_ACCESS_FULL;
+            // Residuals already remapped; skip the generic remap loop.
+            lead_count = residual_count;
+        }
+        else
+        {
+            if (firstStep->nodes != NULL)
+            {
+                for (int j = 0; j < firstStep->node_count; j++)
+                {
+                    freeNode(&firstStep->nodes[j]);
+                }
+                free(firstStep->nodes);
+                firstStep->nodes = NULL;
+            }
+            firstStep->type = PLAN_TABLE_SCAN;
+            firstStep->node_count = 0;
+            lead_count = 0;
+        }
     }
     else
     {
@@ -2237,7 +2295,7 @@ static void checkCoveringIndex(
 
     // Remap residual filter predicates on the covering index step so their
     // left-side field indexes point into the index file.
-    for (int j = seek_count; j < firstStep->node_count; j++)
+    for (int j = lead_count; j < firstStep->node_count; j++)
     {
         struct Node *filter = &firstStep->nodes[j];
         if (
@@ -2308,6 +2366,96 @@ static const char *getNodeFieldName(struct Node *node)
     }
 
     return node->field.text;
+}
+
+/**
+ * PLAN_INDEX_SCAN on scan_nodes, attaching first-table predicates that the
+ * index can evaluate as residual filters on the same step. Remaining
+ * first-table predicates become PLAN_TABLE_ACCESS_ROWID.
+ */
+static void addIndexScanWithResiduals(
+    struct Plan *plan,
+    struct Query *query,
+    struct Node *scan_nodes,
+    int scan_node_count,
+    struct Node *first_table_preds,
+    int first_table_pred_count)
+{
+    struct Table *table = &query->tables[0];
+    struct DB index_db = {0};
+    int have_index_db = 0;
+
+    if (scan_node_count > 0)
+    {
+        struct Node index_node = scan_nodes[0];
+        int dot = str_find_index(index_node.field.text, '.');
+        if (dot >= 0)
+        {
+            strcpy(
+                index_node.field.text,
+                scan_nodes[0].field.text + dot + 1);
+        }
+
+        if (
+            findIndex(
+                &index_db,
+                table->name,
+                &index_node,
+                INDEX_ANY,
+                NULL) != INDEX_NONE)
+        {
+            have_index_db = 1;
+        }
+    }
+
+    int step_node_count = scan_node_count;
+    int table_filter_count = 0;
+    struct Node *step_nodes = malloc(
+        sizeof(*step_nodes) *
+        (size_t)(scan_node_count + first_table_pred_count));
+    struct Node *table_filters = malloc(
+        sizeof(*table_filters) * (size_t)(first_table_pred_count > 0
+            ? first_table_pred_count
+            : 1));
+
+    for (int i = 0; i < scan_node_count; i++)
+    {
+        step_nodes[i] = scan_nodes[i];
+    }
+
+    for (int i = 0; i < first_table_pred_count; i++)
+    {
+        if (
+            have_index_db &&
+            predicateSatisfiableFromIndex(
+                &index_db, &first_table_preds[i]))
+        {
+            step_nodes[step_node_count++] = first_table_preds[i];
+        }
+        else
+        {
+            table_filters[table_filter_count++] = first_table_preds[i];
+        }
+    }
+
+    addStepWithNodes(plan, PLAN_INDEX_SCAN, step_nodes, step_node_count);
+    free(step_nodes);
+
+    if (have_index_db)
+    {
+        closeDB(&index_db);
+    }
+
+    if (table_filter_count > 0)
+    {
+        addStepWithNodes(
+            plan,
+            PLAN_TABLE_ACCESS_ROWID,
+            table_filters,
+            table_filter_count);
+    }
+
+    free(table_filters);
 }
 
 /**

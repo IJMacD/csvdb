@@ -343,11 +343,25 @@ int executeSourceIndexScan (
     RowListIndex row_list = createRowList(1, record_count);
     pushRowList(result_set, row_list);
 
+    // Leading nodes are order/group columns (UNITY); any further nodes are
+    // residual filters evaluated during the index walk.
+    int order_count = indexScanOrderNodeCount(step->nodes, step->node_count);
+    if (order_count < 1) {
+        order_count = 1;
+    }
+    struct Node *filters = NULL;
+    int filter_count = 0;
+    indexStepFilters(step, order_count, &filters, &filter_count);
+
     // Trailing column is the base-table rowid (name irrelevant)
     int rowid_col = indexRowidColumn(&index_db);
-    // INDEX SCAN nodes are order columns (UNITY), not filters
     indexScan(
-        &index_db, rowid_col, getRowList(row_list), step->limit, NULL, 0);
+        &index_db,
+        rowid_col,
+        getRowList(row_list),
+        step->limit,
+        filters,
+        filter_count);
 
     closeDB(&index_db);
 

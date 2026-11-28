@@ -388,8 +388,8 @@ int explain_select_query (
                 cost = rows;
             }
         }
-        else if (s.type == PLAN_UNION) {
-            operation = "UNION";
+        else if (s.type == PLAN_APPEND) {
+            operation = "APPEND";
             // Two source lists collapsed; approximate with prior row estimate.
             if (cost < rows) {
                 cost = rows;

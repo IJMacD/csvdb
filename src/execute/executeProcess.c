@@ -24,6 +24,15 @@ int executeSort (
         list_id
     );
 
+    // Self-limit: keep the first `limit` rows after ordering (same role as
+    // SLICE). Avoids an extra plan step when LIMIT follows ORDER BY.
+    if (
+        step->limit >= 0 &&
+        (unsigned)step->limit < getRowList(list_id)->row_count)
+    {
+        getRowList(list_id)->row_count = (unsigned)step->limit;
+    }
+
     pushRowList(result_set, list_id);
 
     // debugRowList(getRowList(list_id), 2);
@@ -45,10 +54,10 @@ int executeReverse (
 }
 
 /**
- * POP 2 row lists, PUSH 1 concatenated list (bag union; no dedup).
+ * POP 2 row lists, PUSH 1 concatenated list (bag append; no dedup).
  * Used after multi-source IN seeks so SORT/REVERSE see every arm.
  */
-int executeUnion (
+int executeAppend (
     __attribute__((unused)) struct Table *tables,
     __attribute__((unused)) struct PlanStep *step,
     struct ResultSet *result_set
@@ -62,7 +71,7 @@ int executeUnion (
     {
         fprintf(
             stderr,
-            "UNION of row lists with different join counts (%u vs %u)\n",
+            "APPEND of row lists with different join counts (%u vs %u)\n",
             a->join_count,
             b->join_count);
         exit(-1);
