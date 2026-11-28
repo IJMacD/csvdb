@@ -386,9 +386,9 @@ enum PlanStepType {
     // Not SQL UNION; set ops materialize in select.c.
     PLAN_APPEND =               0x50,
     // Reserved for a future plan-level set-op design (unused today):
-    // PLAN_UNION =              0x53,
     // PLAN_INTERSECT =          0x51,
     // PLAN_EXCEPT =             0x52,
+    // PLAN_UNION =              0x53,
 
     // POP = N, PUSH = 0
     PLAN_SELECT =               0x60,
