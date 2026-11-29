@@ -611,6 +611,15 @@ INTERVAL(expr)            -- same as CAST(expr AS INT)
 | `PERCENTILE` / `PERCENTILE_DISC` | `(expr, p)` | Discrete percentile: sorted value at index `⌈n·p⌉−1` (*p*=0 → first). Always a value from the set. `NULL` if no non-null reals or *p* invalid |
 | `PERCENTILE_CONT` | `(expr, p)` | Continuous percentile of non-null reals; *p* in `[0, 1]`. Interpolates at position `(n−1)·p`. `NULL` if no non-null reals or *p* invalid |
 
+Standard ordered-set spelling is accepted and rewritten to the forms above (single `ORDER BY` expression only; `ASC`/`DESC` ignored):
+
+```sql
+PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY v)   -- → PERCENTILE_CONT(v, 0.5)
+PERCENTILE_DISC(0.25) WITHIN GROUP (ORDER BY v)  -- → PERCENTILE_DISC(v, 0.25)
+PERCENTILE(0.5) WITHIN GROUP (ORDER BY v)        -- → PERCENTILE(v, 0.5)
+MEDIAN() WITHIN GROUP (ORDER BY v)               -- → MEDIAN(v)
+```
+
 `STDDEV` / `VARIANCE` / `MEDIAN` / `PERCENTILE*` ignore complex values (same as `MIN` / `MAX`). `MODE` treats values as strings. Wrong arity is an error (`SUM`/`AVG`/… take one expression; `PERCENTILE*` require two; `LISTAGG` allows an optional separator). All aggregates accept `FILTER (WHERE …)`. Aggregates imply grouping when used without `GROUP BY` (single group over the result).
 
 ---

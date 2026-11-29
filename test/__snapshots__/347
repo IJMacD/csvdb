@@ -1,0 +1,4 @@
+| PERCENTILE(0.25) WITHIN GROUP (ORDER BY v DESC)|
+|--------------------|
+|                 20 |
+
