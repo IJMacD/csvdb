@@ -34,6 +34,7 @@ enum VFSType {
     VFS_PERMUTATIONS = 15,
     VFS_COMBINATIONS = 16,
     VFS_CRON         = 17,
+    VFS_INFO_SCHEMA  = 18,
 
     VFS_COUNT
 };

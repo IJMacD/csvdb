@@ -1,0 +1,4 @@
+| table_name         | check_option       | is_updatable       |
+|--------------------|--------------------|--------------------|
+| view.sql           | NONE               | NO                 |
+

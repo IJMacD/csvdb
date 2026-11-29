@@ -483,3 +483,9 @@ VALUES (1),(2) INTERSECT VALUES (2),(1) LIMIT 1;
 -- WITHIN GROUP spelling → same as (expr, p) / MEDIAN(expr)
 FROM (VALUES (1), (2), (3), (4)) AS t(v) SELECT PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY v), PERCENTILE_DISC(0.5) WITHIN GROUP (ORDER BY v), MEDIAN() WITHIN GROUP (ORDER BY v);
 FROM (VALUES (10), (20), (30), (40), (50)) AS t(v) SELECT PERCENTILE(0.25) WITHIN GROUP (ORDER BY v DESC);
+-- INFORMATION_SCHEMA
+FROM INFORMATION_SCHEMA.TABLES WHERE table_name = 'suits.csv' SELECT table_name, table_type;
+FROM information_schema.tables WHERE TABLE_NAME = 'SEQUENCE' SELECT table_name, table_type;
+FROM INFORMATION_SCHEMA.TABLES WHERE table_type = 'VIEW' SELECT table_name ORDER BY table_name;
+FROM INFORMATION_SCHEMA.VIEWS WHERE table_name = 'view.sql' SELECT table_name, check_option, is_updatable;
+FROM INFORMATION_SCHEMA.VIEWS WHERE table_name = 'view.sql' SELECT LEFT(view_definition, 6);
