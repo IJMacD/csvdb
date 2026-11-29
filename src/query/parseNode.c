@@ -27,6 +27,17 @@ static int parseFunctionParams(
     struct Node *node,
     struct Query *q);
 
+/**
+ * Rewrite PERCENTILE_*(p) / MEDIAN() WITHIN GROUP (ORDER BY expr) into the
+ * existing PERCENTILE*(expr, p) / MEDIAN(expr) shapes. Returns 0 if no
+ * WITHIN GROUP clause; -1 on error.
+ */
+static int parseWithinGroupOrderByRewrite(
+    const char *query,
+    size_t *index,
+    struct Node *node,
+    struct Query *q);
+
 static int parseOperator(const char *input);
 
 static int getPrecedence(enum Function fn);
@@ -837,6 +848,12 @@ static int parseFunction(const char *value, const char *query, size_t *index, st
         return result;
     }
 
+    result = parseWithinGroupOrderByRewrite(query, index, node, q);
+    if (result < 0)
+    {
+        return result;
+    }
+
     // DATE_ADD/DATE_SUB path A: DATE_ADD(date, n, MONTH) — promote bare unit
     // identifiers to constants so they are not resolved as column names.
     if ((node->function == FUNC_DATE_ADD || node->function == FUNC_DATE_SUB) &&
@@ -1130,6 +1147,175 @@ static int parseFunctionParams(
     }
 
     (*index)++;
+
+    return 0;
+}
+
+/**
+ * PERCENTILE_CONT|PERCENTILE_DISC|PERCENTILE(p) WITHIN GROUP (ORDER BY expr)
+ *   → PERCENTILE*(expr, p)
+ * MEDIAN() WITHIN GROUP (ORDER BY expr)
+ *   → MEDIAN(expr)
+ *
+ * ASC/DESC after the order expression is accepted and ignored (measure sort
+ * is always numeric ascending inside the aggregate). Multiple ORDER BY keys
+ * are rejected for now.
+ */
+static int parseWithinGroupOrderByRewrite(
+    const char *query,
+    size_t *index,
+    struct Node *node,
+    struct Query *q)
+{
+    int is_percentile =
+        node->function == FUNC_AGG_PERCENTILE_CONT ||
+        node->function == FUNC_AGG_PERCENTILE_DISC;
+    int is_median = node->function == FUNC_AGG_MEDIAN;
+
+    if (!is_percentile && !is_median)
+    {
+        return 0;
+    }
+
+    skipWhitespace(query, index);
+
+    if (!hasKeywordAt(query, *index, "WITHIN"))
+    {
+        return 0;
+    }
+
+    *index += 6;
+    skipWhitespace(query, index);
+
+    if (!hasKeywordAt(query, *index, "GROUP"))
+    {
+        fprintf(stderr, "Expected GROUP after WITHIN\n");
+        return -1;
+    }
+
+    *index += 5;
+    skipWhitespace(query, index);
+
+    if (query[*index] != '(')
+    {
+        fprintf(stderr, "Expected '(' after WITHIN GROUP\n");
+        return -1;
+    }
+
+    (*index)++;
+    skipWhitespace(query, index);
+
+    if (!hasKeywordAt(query, *index, "ORDER"))
+    {
+        fprintf(stderr, "Expected ORDER BY inside WITHIN GROUP (...)\n");
+        return -1;
+    }
+
+    *index += 5;
+    skipWhitespace(query, index);
+
+    if (!hasKeywordAt(query, *index, "BY"))
+    {
+        fprintf(stderr, "Expected BY after ORDER\n");
+        return -1;
+    }
+
+    *index += 2;
+    skipWhitespace(query, index);
+
+    // Standard form: PERCENTILE_*(p) or MEDIAN() before WITHIN GROUP.
+    if (is_percentile && node->child_count != 1)
+    {
+        fprintf(
+            stderr,
+            "PERCENTILE_*(p) WITHIN GROUP (ORDER BY expr) expects a single "
+            "fraction argument before WITHIN GROUP\n");
+        return -1;
+    }
+
+    if (is_median && node->child_count != 0)
+    {
+        fprintf(
+            stderr,
+            "MEDIAN() WITHIN GROUP (ORDER BY expr) expects no arguments "
+            "before WITHIN GROUP\n");
+        return -1;
+    }
+
+    struct Node order_expr;
+    clearNode(&order_expr);
+
+    int parse_result = parseNode(query, index, &order_expr, q);
+    if (parse_result < 0)
+    {
+        freeNode(&order_expr);
+        return parse_result;
+    }
+
+    skipWhitespace(query, index);
+
+    // Optional ASC/DESC (ignored for the rewrite)
+    if (hasKeywordAt(query, *index, "ASC"))
+    {
+        *index += 3;
+        skipWhitespace(query, index);
+    }
+    else if (hasKeywordAt(query, *index, "DESC"))
+    {
+        *index += 4;
+        skipWhitespace(query, index);
+    }
+
+    if (query[*index] == ',')
+    {
+        fprintf(
+            stderr,
+            "WITHIN GROUP (ORDER BY ...) currently supports a single "
+            "expression\n");
+        freeNode(&order_expr);
+        return -1;
+    }
+
+    if (query[*index] != ')')
+    {
+        fprintf(
+            stderr,
+            "Expected ')' after WITHIN GROUP (ORDER BY ...), got '%c'\n",
+            query[*index]);
+        freeNode(&order_expr);
+        return -1;
+    }
+
+    (*index)++;
+
+    // Stash the fraction arg (PERCENTILE only), then rebuild children as
+    // (expr) or (expr, p).
+    struct Node p_node;
+    clearNode(&p_node);
+
+    if (is_percentile)
+    {
+        copyNodeTree(&p_node, &node->children[0]);
+        memcpy(p_node.alias, node->children[0].alias, sizeof(p_node.alias));
+
+        freeNode(&node->children[0]);
+        free(node->children);
+        node->children = NULL;
+        node->child_count = 0;
+    }
+
+    struct Node *expr_child = addChildNode(node);
+    copyNodeTree(expr_child, &order_expr);
+    memcpy(expr_child->alias, order_expr.alias, sizeof(expr_child->alias));
+    freeNode(&order_expr);
+
+    if (is_percentile)
+    {
+        struct Node *p_child = addChildNode(node);
+        copyNodeTree(p_child, &p_node);
+        memcpy(p_child->alias, p_node.alias, sizeof(p_child->alias));
+        freeNode(&p_node);
+    }
 
     return 0;
 }

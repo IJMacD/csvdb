@@ -1,0 +1,4 @@
+| PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY v)| PERCENTILE_DISC(0.5) WITHIN GROUP (ORDER BY v)| MEDIAN() WITHIN GROUP (ORDER BY v)|
+|--------------------|--------------------|--------------------|
+|                2.5 |                  2 |                  2 |
+
