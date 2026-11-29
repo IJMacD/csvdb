@@ -229,6 +229,8 @@ INSERT INTO tt2 VALUES (14),(15),(16);
 | `PERMUTATIONS(n)` | All orderings of `{0..n-1}` (`n` ≤ 10) |
 | `COMBINATIONS(n, k)` | All k-subsets of `{0..n-1}` |
 | `CRON('spec')` | Expand a five-field cron pattern over a bounded date range |
+| `INFORMATION_SCHEMA.TABLES` | Catalog of tables and views (files + builtins) |
+| `INFORMATION_SCHEMA.VIEWS` | Catalog of `.sql` views and their definitions |
 
 Quoted identifiers are allowed: `FROM "my file.csv"`.
 
@@ -740,6 +742,39 @@ Expands a five-field cron expression (`minute hour dom month dow`) into occurren
 FROM CRON('0 9 * * 1-5')
 WHERE date BETWEEN '2024-01-01' AND '2024-01-07'
 SELECT datetime, weekday;
+```
+
+### `INFORMATION_SCHEMA.TABLES` / `INFORMATION_SCHEMA.VIEWS`
+
+Thin SQL-standard catalog over files csvdb can open. Scans the current directory and configured `data_dirs` (top-level only; no recursion). Index sidecars (`*.index.csv`, `*.unique.csv`) are omitted. Builtin virtual tables (`SEQUENCE`, `CALENDAR`, …) appear in `TABLES` when compiled in. Names are matched case-insensitively (`information_schema.tables` works).
+
+**`INFORMATION_SCHEMA.TABLES`**
+
+| Column | Description |
+|--------|-------------|
+| `table_catalog` | Always `csvdb` |
+| `table_schema` | Empty (no schemas) |
+| `table_name` | Basename (`suits.csv`, `SEQUENCE`, …) |
+| `table_type` | `BASE TABLE` or `VIEW` |
+
+**`INFORMATION_SCHEMA.VIEWS`**
+
+| Column | Description |
+|--------|-------------|
+| `table_catalog` | Always `csvdb` |
+| `table_schema` | Empty |
+| `table_name` | Basename of the `.sql` file |
+| `view_definition` | File contents (truncated) |
+| `check_option` | `NONE` |
+| `is_updatable` | `NO` |
+
+```sql
+FROM INFORMATION_SCHEMA.TABLES
+WHERE table_type = 'BASE TABLE'
+SELECT table_name ORDER BY table_name;
+
+FROM INFORMATION_SCHEMA.VIEWS
+SELECT table_name, view_definition;
 ```
 
 ---

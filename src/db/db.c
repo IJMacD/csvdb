@@ -15,6 +15,7 @@
 #include "ephemeris.h"
 #include "permutations.h"
 #include "cron.h"
+#include "info-schema.h"
 #include "view.h"
 #include "temp.h"
 #include "tsv.h"
@@ -58,6 +59,14 @@ struct VFS VFS_Table[VFS_COUNT] = {
     },
     [VFS_VIEW] = {
         .openDB = &view_openDB,
+    },
+    [VFS_INFO_SCHEMA] = {
+        .openDB = &infoSchema_openDB,
+        .closeDB = &infoSchema_closeDB,
+        .getFieldIndex = &infoSchema_getFieldIndex,
+        .getFieldName = &infoSchema_getFieldName,
+        .getRecordCount = &infoSchema_getRecordCount,
+        .getRecordValue = &infoSchema_getRecordValue,
     },
     #ifdef COMPILE_CALENDAR
     [VFS_CALENDAR] = {
