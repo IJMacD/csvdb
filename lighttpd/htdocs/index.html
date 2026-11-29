@@ -112,7 +112,7 @@
             }
         });
         document.addEventListener("keyup", e => {
-            if (e.key === "F9" || (e.key === "Enter" && e.ctrlKey)) {
+            if (e.key === "F9" || (e.key === "Enter" && (e.ctrlKey || e.metaKey))) {
                 // form.submit does not call onSubmit
                 if (form.dispatchEvent(new Event("submit"))) {
                     form.submit();
