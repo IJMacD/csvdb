@@ -28,19 +28,74 @@ static struct dirent * getDirectoryEntry (struct DB *db, int record_index);
 
 static int unixToJulian (long time);
 
+/**
+ * Extract path from inside DIR(...). Requires a single-quoted string
+ * literal (SQL string); bare paths and "…" identifiers are rejected.
+ * Returns 1 on success, 0 on malformed input.
+ */
+static int extractDirPath (const char *inside, char *out, size_t out_sz) {
+    while (*inside == ' ') {
+        inside++;
+    }
+
+    if (*inside != '\'') {
+        return 0;
+    }
+    inside++;
+
+    size_t n = 0;
+    while (*inside) {
+        if (*inside == '\'') {
+            /* SQL '' → literal quote; lone ' ends the string */
+            if (inside[1] != '\'') {
+                break;
+            }
+            inside++;
+        }
+
+        if (n + 1 >= out_sz) {
+            return 0;
+        }
+        out[n++] = *inside++;
+    }
+    out[n] = '\0';
+
+    if (*inside != '\'') {
+        return 0;
+    }
+    inside++;
+
+    while (*inside == ' ') {
+        inside++;
+    }
+
+    return *inside == '\0' && n > 0;
+}
+
 int dir_openDB (struct DB *db, const char *filename, char **resolved) {
     if (strncmp(filename, "DIR(", 4) != 0) {
         return -1;
     }
 
-    db->vfs = VFS_DIR;
-    db->field_count = sizeof(field_names) / sizeof(field_names[0]);
+    size_t len = strlen(filename);
+    if (len < 6 || filename[len - 1] != ')') {
+        return -1;
+    }
+
+    char inner[MAX_TABLE_LENGTH];
+    if (len - 5 >= sizeof(inner)) {
+        return -1;
+    }
+    memcpy(inner, filename + 4, len - 5);
+    inner[len - 5] = '\0';
 
     char path[MAX_TABLE_LENGTH];
+    if (!extractDirPath(inner, path, sizeof(path))) {
+        return -1;
+    }
 
-    int len = strlen(filename) - 4;
-    strncpy(path, filename + 4, MAX_TABLE_LENGTH - 1);
-    path[len - 1] = '\0';
+    db->vfs = VFS_DIR;
+    db->field_count = sizeof(field_names) / sizeof(field_names[0]);
 
     int result = makeDB(db, path);
 
