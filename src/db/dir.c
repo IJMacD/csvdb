@@ -29,8 +29,8 @@ static struct dirent * getDirectoryEntry (struct DB *db, int record_index);
 static int unixToJulian (long time);
 
 /**
- * Extract path from inside DIR(...). Accepts optional ' or " quotes
- * (same style as CRON('…')).
+ * Extract path from inside DIR(...). Requires a single-quoted string
+ * literal (SQL string); bare paths and "…" identifiers are rejected.
  * Returns 1 on success, 0 on malformed input.
  */
 static int extractDirPath (const char *inside, char *out, size_t out_sz) {
@@ -38,13 +38,21 @@ static int extractDirPath (const char *inside, char *out, size_t out_sz) {
         inside++;
     }
 
-    char quote = 0;
-    if (*inside == '\'' || *inside == '"') {
-        quote = *inside++;
+    if (*inside != '\'') {
+        return 0;
     }
+    inside++;
 
     size_t n = 0;
-    while (*inside && *inside != quote) {
+    while (*inside) {
+        if (*inside == '\'') {
+            /* SQL '' → literal quote; lone ' ends the string */
+            if (inside[1] != '\'') {
+                break;
+            }
+            inside++;
+        }
+
         if (n + 1 >= out_sz) {
             return 0;
         }
@@ -52,12 +60,10 @@ static int extractDirPath (const char *inside, char *out, size_t out_sz) {
     }
     out[n] = '\0';
 
-    if (quote) {
-        if (*inside != quote) {
-            return 0;
-        }
-        inside++;
+    if (*inside != '\'') {
+        return 0;
     }
+    inside++;
 
     while (*inside == ' ') {
         inside++;

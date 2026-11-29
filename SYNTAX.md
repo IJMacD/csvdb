@@ -229,7 +229,7 @@ INSERT INTO tt2 VALUES (14),(15),(16);
 | `PERMUTATIONS(n)` | All orderings of `{0..n-1}` (`n` ≤ 10) |
 | `COMBINATIONS(n, k)` | All k-subsets of `{0..n-1}` |
 | `CRON('spec')` | Expand a five-field cron pattern over a bounded date range |
-| `DIR(path)` / `DIR('path')` | Directory listing virtual table |
+| `DIR('path')` | Directory listing virtual table (opt-in via `COMPILE_DIR`) |
 
 Quoted identifiers are allowed: `FROM "my file.csv"`.
 
@@ -743,9 +743,9 @@ WHERE date BETWEEN '2024-01-01' AND '2024-01-07'
 SELECT datetime, weekday;
 ```
 
-### `DIR(path)`
+### `DIR('path')`
 
-Virtual table of directory entries (up to 1000). Path may be bare (`DIR(.)`, `DIR(./data)`) or quoted (`DIR('./')`, `DIR("/tmp")`).
+Virtual table of directory entries (up to 1000). Requires a **single-quoted** path string (`DIR('./')`). Bare paths and double-quoted identifiers are rejected. Built only when compiled with `-DCOMPILE_DIR` (not enabled in the default release/CGI flags).
 
 | Column | Description |
 |--------|-------------|
@@ -758,9 +758,8 @@ Virtual table of directory entries (up to 1000). Path may be bare (`DIR(.)`, `DI
 | `modified` | `YYYY-MM-DD` from `mtime` |
 
 ```sql
-FROM DIR('.') WHERE RIGHT(name, 4) = '.csv' SELECT name, type, size ORDER BY name;
-FROM DIR('./') WHERE type = 'f' SELECT name, size;
-TABLE DIR('/tmp');
+FROM DIR('./') WHERE type = 'f' SELECT name, size ORDER BY name;
+FROM DIR('/tmp') WHERE name = 'foo' SELECT path, modified;
 ```
 
 ---
