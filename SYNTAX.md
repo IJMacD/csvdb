@@ -229,6 +229,7 @@ INSERT INTO tt2 VALUES (14),(15),(16);
 | `PERMUTATIONS(n)` | All orderings of `{0..n-1}` (`n` ≤ 10) |
 | `COMBINATIONS(n, k)` | All k-subsets of `{0..n-1}` |
 | `CRON('spec')` | Expand a five-field cron pattern over a bounded date range |
+| `DIR(path)` / `DIR('path')` | Directory listing virtual table |
 
 Quoted identifiers are allowed: `FROM "my file.csv"`.
 
@@ -740,6 +741,26 @@ Expands a five-field cron expression (`minute hour dom month dow`) into occurren
 FROM CRON('0 9 * * 1-5')
 WHERE date BETWEEN '2024-01-01' AND '2024-01-07'
 SELECT datetime, weekday;
+```
+
+### `DIR(path)`
+
+Virtual table of directory entries (up to 1000). Path may be bare (`DIR(.)`, `DIR(./data)`) or quoted (`DIR('./')`, `DIR("/tmp")`).
+
+| Column | Description |
+|--------|-------------|
+| `inode` | Inode number |
+| `name` | Entry basename |
+| `type` | `d` directory, `f` regular file, `s` symlink |
+| `path` | Full path (`dir/` + `name`) |
+| `size` | File size in bytes (regular files only) |
+| `created` | `YYYY-MM-DD` from `ctime` |
+| `modified` | `YYYY-MM-DD` from `mtime` |
+
+```sql
+FROM DIR('.') WHERE RIGHT(name, 4) = '.csv' SELECT name, type, size ORDER BY name;
+FROM DIR('./') WHERE type = 'f' SELECT name, size;
+TABLE DIR('/tmp');
 ```
 
 ---

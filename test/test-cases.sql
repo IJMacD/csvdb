@@ -483,3 +483,7 @@ VALUES (1),(2) INTERSECT VALUES (2),(1) LIMIT 1;
 -- WITHIN GROUP spelling → same as (expr, p) / MEDIAN(expr)
 FROM (VALUES (1), (2), (3), (4)) AS t(v) SELECT PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY v), PERCENTILE_DISC(0.5) WITHIN GROUP (ORDER BY v), MEDIAN() WITHIN GROUP (ORDER BY v);
 FROM (VALUES (10), (20), (30), (40), (50)) AS t(v) SELECT PERCENTILE(0.25) WITHIN GROUP (ORDER BY v DESC);
+-- DIR (cwd is test/; quoted and bare paths)
+FROM DIR('.') WHERE name = 'suits.csv' SELECT name, type;
+FROM DIR('./') WHERE name = 'ranks.csv' SELECT name, type;
+FROM DIR('.') WHERE name = '.' OR name = '..' SELECT name, type ORDER BY name;
