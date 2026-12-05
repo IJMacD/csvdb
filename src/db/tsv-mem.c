@@ -64,9 +64,7 @@ void tsvMem_closeDB(struct DB *db)
 {
     if (db->line_indices != NULL)
     {
-        // max_size of allocation is stored at start of real block
-        void *ptr = db->line_indices;
-        free(ptr - sizeof(int));
+        freeLineIndices(db->line_indices);
         db->line_indices = NULL;
     }
 
@@ -263,7 +261,12 @@ const char *tsvMem_fromValues(struct DB *db, const char *input, int length)
 
     int max_line_count = 100;
 
-    db->line_indices = malloc(max_line_count * sizeof(long));
+    db->line_indices = allocLineIndices(max_line_count);
+    if (db->line_indices == NULL)
+    {
+        fprintf(stderr, "Out of memory\n");
+        csvdb_fatal(-1);
+    }
 
     db->line_indices[0] = 0;
 
@@ -304,11 +307,13 @@ const char *tsvMem_fromValues(struct DB *db, const char *input, int length)
         if (line_index == max_line_count)
         {
             max_line_count *= 2;
-            size_t size = max_line_count * sizeof(long);
-            long *ptr = realloc(db->line_indices, size);
+            long *ptr = growLineIndices(db->line_indices, max_line_count);
             if (ptr == NULL)
             {
-                fprintf(stderr, "Unable to allocate memory: %ld\n", size);
+                fprintf(
+                    stderr,
+                    "Unable to allocate memory: %ld\n",
+                    (long)max_line_count);
                 csvdb_fatal(-1);
             }
             db->line_indices = ptr;
@@ -417,7 +422,12 @@ void tsvMem_fromHeaders(struct DB *db, const char *headers)
     // after the headers.
     prepareHeaders(db);
 
-    db->line_indices = malloc(sizeof(*db->line_indices) * 32);
+    db->line_indices = allocLineIndices(32);
+    if (db->line_indices == NULL)
+    {
+        fprintf(stderr, "Out of memory\n");
+        csvdb_fatal(-1);
+    }
 
     db->line_indices[0] = 0;
 

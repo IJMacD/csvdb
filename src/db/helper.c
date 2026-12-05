@@ -44,6 +44,54 @@ void consumeStream (struct DB *db, FILE *stream) {
     db->data[offset] = '\0';
 }
 
+long *allocLineIndices(int slots)
+{
+    if (slots < 1)
+    {
+        slots = 1;
+    }
+
+    size_t bytes = LINE_INDEX_HEADER + (size_t)slots * sizeof(long);
+    char *block = malloc(bytes);
+    if (block == NULL)
+    {
+        return NULL;
+    }
+
+    memset(block, 0, LINE_INDEX_HEADER);
+    *(int *)block = slots;
+    return (long *)(block + LINE_INDEX_HEADER);
+}
+
+long *growLineIndices(long *indices, int slots)
+{
+    if (slots < 1)
+    {
+        slots = 1;
+    }
+
+    char *block = (char *)indices - LINE_INDEX_HEADER;
+    size_t bytes = LINE_INDEX_HEADER + (size_t)slots * sizeof(long);
+    char *grown = realloc(block, bytes);
+    if (grown == NULL)
+    {
+        return NULL;
+    }
+
+    *(int *)grown = slots;
+    return (long *)(grown + LINE_INDEX_HEADER);
+}
+
+void freeLineIndices(long *indices)
+{
+    if (indices == NULL)
+    {
+        return;
+    }
+
+    free((char *)indices - LINE_INDEX_HEADER);
+}
+
 int indexLines (struct DB *db, int max_lines, char quote_char) {
     int count = 0;
     size_t i = 0;
@@ -53,15 +101,17 @@ int indexLines (struct DB *db, int max_lines, char quote_char) {
     int *max_size = NULL;
 
     if (db->line_indices == NULL) {
-        max_size = malloc(sizeof(*db->line_indices) * (32 + 1));
-        // Save current size at start of allocation
+        /* One extra slot for the end-of-file offset past the last row. */
+        db->line_indices = allocLineIndices(32 + 1);
+        if (db->line_indices == NULL) {
+            fprintf(stderr, "Unable to allocate memory for line_indices\n");
+            csvdb_fatal(-1);
+        }
+        max_size = (int *)((char *)db->line_indices - LINE_INDEX_HEADER);
         *max_size = 32;
-        // False start
-        db->line_indices = (void *)max_size + sizeof(*max_size);
     }
     else {
-        void *ptr = db->line_indices;
-        max_size = ptr - sizeof(*max_size);
+        max_size = (int *)((char *)db->line_indices - LINE_INDEX_HEADER);
     }
 
     // Header-only / empty body: no data rows (avoid phantom row at offset 0
@@ -92,25 +142,21 @@ int indexLines (struct DB *db, int max_lines, char quote_char) {
     while (db->data[i] != '\0') {
         if (db->data[i] == '\n' && !quoted){
             if (count == *max_size) {
-                *max_size *= 2;
-                // max_size is the real location of the allocation
+                int new_cap = *max_size * 2;
+                long *grown = growLineIndices(db->line_indices, new_cap + 1);
 
-                void *ptr = realloc(
-                    max_size,
-                    sizeof(*db->line_indices) * *max_size + sizeof(*max_size)
-                );
-
-                if (ptr == NULL) {
+                if (grown == NULL) {
                     fprintf(
                         stderr,
                         "Unable to allocate memory for %d line_indices\n",
-                        *max_size
+                        new_cap
                     );
                     csvdb_fatal(-1);
                 }
-                // save new memory addresses
-                max_size = ptr;
-                db->line_indices = ptr + sizeof(*max_size);
+                db->line_indices = grown;
+                max_size = (int *)((char *)db->line_indices - LINE_INDEX_HEADER);
+                /* Header counts rows; the extra slot is the end offset. */
+                *max_size = new_cap;
             }
 
             db->line_indices[count++] = i + 1;

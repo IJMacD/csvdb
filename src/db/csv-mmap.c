@@ -62,9 +62,7 @@ void csvMmap_closeDB (struct DB *db) {
         int file_size = db->line_indices[final_index];
         munmap(db->data, file_size);
 
-        // max_size of allocation is stored at start of real block
-        void *ptr = db->line_indices;
-        free(ptr - sizeof(int));
+        freeLineIndices(db->line_indices);
         db->line_indices = NULL;
     }
 

@@ -14,6 +14,28 @@ static int isTokenChar (char c);
 
 static int isOperatorChar (char c);
 
+/* token_max_length is the buffer size, including room for the NUL. */
+static int writeToken(
+    char *token,
+    int token_max_length,
+    const char *src,
+    int token_length)
+{
+    if (token_max_length <= 0 || token_length < 0 ||
+        token_length >= token_max_length)
+    {
+        if (token_max_length > 0)
+        {
+            token[0] = '\0';
+        }
+        return -1;
+    }
+
+    memcpy(token, src, (size_t)token_length);
+    token[token_length] = '\0';
+    return token_length;
+}
+
 /**
  * @brief Skips spaces, newlines, tabs and SQL comments (-- and block comments)
  *
@@ -77,7 +99,16 @@ static void skipToken (const char *string, size_t *index) {
 
         while (string[*index] != '\0') {
             if (string[*index] == '\\') {
+                /* A trailing backslash has no escaped byte. Stop before
+                 * reading past the terminating NUL. */
+                if (string[*index + 1] == '\0') {
+                    (*index)++;
+                    break;
+                }
                 (*index) += 2;
+                if (string[*index] == '\0') {
+                    break;
+                }
             }
             if (string[*index] == '\'') {
                 // Allow double single quote escaping
@@ -164,17 +195,13 @@ int getToken (
 
     skipToken(string, index);
 
-    int token_length = *index - start_index;
+    int token_length = (int)(*index - start_index);
 
-    if (token_length > token_max_length) {
-        return -1;
-    }
-
-    memcpy(token, string + start_index, token_length);
-
-    token[token_length] = '\0';
-
-    return token_length;
+    return writeToken(
+        token,
+        token_max_length,
+        string + start_index,
+        token_length);
 }
 
 /**
@@ -208,19 +235,27 @@ int getQuotedToken (
 
     skipToken(string, index);
 
-    int token_length = *index - start_index;
+    int token_length = (int)(*index - start_index);
 
+    /* A quoted token includes its closing quote only when skipToken found one.
+     * An unclosed '"' used to subtract one from a zero length and memcpy a
+     * size of (size_t)-1. */
     if (quoted_flag) {
+        if (token_length <= 0 || string[*index - 1] != '"') {
+            token[0] = '\0';
+            return -1;
+        }
         token_length--;
     }
 
-    if (token_length > token_max_length) {
+    if (writeToken(
+            token,
+            token_max_length,
+            string + start_index,
+            token_length) < 0)
+    {
         return -1;
     }
-
-    memcpy(token, string + start_index, token_length);
-
-    token[token_length] = '\0';
 
     return quoted_flag;
 }
@@ -260,23 +295,28 @@ int getPathToken (
         break;
     }
 
-    int token_length = *index - start_index;
+    int token_length = (int)(*index - start_index);
 
-    if (token_length == 0 || token_length > token_max_length) {
+    if (token_length == 0 ||
+        writeToken(
+            token,
+            token_max_length,
+            string + start_index,
+            token_length) < 0)
+    {
         token[0] = '\0';
         return -1;
     }
-
-    memcpy(token, string + start_index, token_length);
-    token[token_length] = '\0';
 
     return 0;
 }
 
 int getNumericToken (const char *string, size_t *index) {
-    char val[10];
-    getToken(string, index, val, 10);
-    return atol(val);
+    char val[32];
+    if (getToken(string, index, val, (int)sizeof val) < 0) {
+        return -1;
+    }
+    return (int)atol(val);
 }
 
 /**
@@ -319,15 +359,11 @@ int getOperatorToken (
         token_length = *index - start_index;
     }
 
-    if (token_length > token_max_length) {
-        return -1;
-    }
-
-    memcpy(token, string + start_index, token_length);
-
-    token[token_length] = '\0';
-
-    return token_length;
+    return writeToken(
+        token,
+        token_max_length,
+        string + start_index,
+        token_length);
 }
 
 static int isTokenChar (char c) {

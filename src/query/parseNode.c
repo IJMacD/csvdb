@@ -257,14 +257,11 @@ static int parseString(char *value, struct Node *node)
     field->index = FIELD_CONSTANT;
     field->table_id = TABLE_NONE;
 
-    int len = strlen(value);
+    int len = (int)strlen(value);
 
-    if (value[len - 1] != '\'')
+    if (len < 2 || value[0] != '\'' || value[len - 1] != '\'')
     {
-        fprintf(
-            stderr,
-            "expected apostrophe got '%c'\n",
-            value[len - 1]);
+        fprintf(stderr, "unterminated string\n");
         return -1;
     }
 
@@ -314,7 +311,7 @@ static int parseString(char *value, struct Node *node)
         }
     }
 
-    field->text[len - 2] = '\0';
+    *ptr = '\0';
 
     return 0;
 }

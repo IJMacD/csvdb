@@ -65,9 +65,7 @@ void colMem_closeDB(struct DB *db)
 {
     if (db->line_indices != NULL)
     {
-        // max_size of allocation is stored at start of real block
-        void *ptr = db->line_indices;
-        free(ptr - sizeof(int));
+        freeLineIndices(db->line_indices);
         db->line_indices = NULL;
     }
 

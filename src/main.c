@@ -211,6 +211,7 @@ int main(int argc, char *argv[])
     char output_buf[FILENAME_MAX];
     char *buffer = NULL;
     char *write_ptr = NULL;
+    size_t buffer_cap = 0;
 
     int argi = 1;
 
@@ -417,14 +418,39 @@ int main(int argc, char *argv[])
         }
         else
         {
-            // TODO: realloc if input is too long
+            /* Query text is copied with a trailing space. Grow past 1024. */
+            size_t add = strlen(argv[argi]) + 2;
             if (buffer == NULL)
             {
-                buffer = malloc(1024);
+                buffer_cap = add > 1024 ? add : 1024;
+                buffer = malloc(buffer_cap);
+                if (buffer == NULL)
+                {
+                    fprintf(stderr, "Out of memory\n");
+                    return -1;
+                }
                 write_ptr = buffer;
             }
             else
             {
+                size_t used = (size_t)(write_ptr - buffer);
+                if (used + 1 + add > buffer_cap)
+                {
+                    size_t cap = buffer_cap * 2;
+                    while (used + 1 + add > cap)
+                    {
+                        cap *= 2;
+                    }
+                    char *grown = realloc(buffer, cap);
+                    if (grown == NULL)
+                    {
+                        fprintf(stderr, "Out of memory\n");
+                        return -1;
+                    }
+                    write_ptr = grown + used;
+                    buffer = grown;
+                    buffer_cap = cap;
+                }
                 *(write_ptr++) = ' ';
             }
 

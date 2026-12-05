@@ -649,9 +649,19 @@ int parseQuery(struct Query *q, const char *query, const char **end_ptr)
                         // we have a table-valued-function
 
                         int len = find_matching_parenthesis(query + index);
-                        int table_len = strlen(table->name);
+                        int table_len = (int)strlen(table->name);
 
-                        strncpy(table->name + table_len, query + index, len);
+                        if (len < 2 || len >= MAX_TABLE_LENGTH ||
+                            table_len >= MAX_TABLE_LENGTH - len)
+                        {
+                            fprintf(stderr, "Table name too long\n");
+                            return -1;
+                        }
+
+                        memcpy(
+                            table->name + table_len,
+                            query + index,
+                            (size_t)len);
                         table->name[table_len + len] = '\0';
 
                         index += len;
@@ -769,9 +779,16 @@ int parseQuery(struct Query *q, const char *query, const char **end_ptr)
                         //
                         //  table alias\0(col 1\0col 2\0
 
-                        int alias_len = strlen(table->alias);
+                        int alias_len = (int)strlen(table->alias);
+
+                        if (alias_len + 1 >= MAX_TABLE_LENGTH)
+                        {
+                            fprintf(stderr, "Column alias list does not fit\n");
+                            return -1;
+                        }
 
                         char *d = table->alias + alias_len + 1;
+                        char *alias_end = table->alias + MAX_TABLE_LENGTH;
 
                         *(d++) = '(';
 
@@ -781,9 +798,18 @@ int parseQuery(struct Query *q, const char *query, const char **end_ptr)
                         {
                             getQuotedToken(query, &index, token, MAX_FIELD_LENGTH);
 
-                            strcpy(d, token);
+                            size_t name_len = strlen(token);
+                            if (d + name_len + 1 > alias_end)
+                            {
+                                fprintf(
+                                    stderr,
+                                    "Column alias list does not fit\n");
+                                return -1;
+                            }
 
-                            d += strlen(token) + 1;
+                            memcpy(d, token, name_len + 1);
+
+                            d += name_len + 1;
 
                             skipWhitespace(query, &index);
 
@@ -1189,6 +1215,12 @@ int parseQuery(struct Query *q, const char *query, const char **end_ptr)
 
             while (query[index] != '\0' && query[index] != ';')
             {
+                if (q->order_count >= MAX_FIELD_COUNT)
+                {
+                    fprintf(stderr, "Too many ORDER BY expressions\n");
+                    return -1;
+                }
+
                 int i = q->order_count++;
 
                 skipWhitespace(query, &index);
@@ -1257,6 +1289,12 @@ int parseQuery(struct Query *q, const char *query, const char **end_ptr)
 
             while (query[index] != '\0' && query[index] != ';')
             {
+                if (q->group_count >= MAX_FIELD_COUNT)
+                {
+                    fprintf(stderr, "Too many GROUP BY expressions\n");
+                    return -1;
+                }
+
                 int i = q->group_count++;
 
                 skipWhitespace(query, &index);
