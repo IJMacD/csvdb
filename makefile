@@ -3,6 +3,9 @@
 #
 CC     = gcc
 CFLAGS = -Wall -Werror -Wextra -fdata-sections -ffunction-sections
+# -MMD writes a .d next to each .o listing the headers it includes.
+# -MP adds empty rules so a removed header does not break the build.
+DEPFLAGS = -MMD -MP
 
 #
 # Project files
@@ -72,6 +75,8 @@ GENSRCS = $(filter-out main.c, $(SRCS)) gen.c gitversion.c
 GENOBJS = $(addprefix $(GENDIR)/, $(GENSRCS:.c=.o))
 GENCFLAGS = -O3 -DNDEBUG -DJSON_NULL -DJSON_BOOL -DCOMPILE_SAMPLE
 
+DEPS = $(DBGOBJS:.o=.d) $(RELOBJS:.o=.d) $(CGIOBJS:.o=.d) $(CGIDOBJS:.o=.d) $(GENOBJS:.o=.d)
+
 .PHONY: all clean debug prep release remake cgi test install
 
 # Default build
@@ -87,7 +92,7 @@ $(DBGEXE): $(DBGOBJS)
 
 # Warning: overlaps with $(CGIDDIR)/%.o: $(SRCDIR)/%.c
 $(DBGDIR)/%.o: $(SRCDIR)/%.c
-	$(CC) -c $(CFLAGS) $(DBGCFLAGS) -o $@ $<
+	$(CC) -c $(CFLAGS) $(DBGCFLAGS) $(DEPFLAGS) -o $@ $<
 
 #
 # Release rules
@@ -98,7 +103,7 @@ $(RELEXE): $(RELOBJS)
 	$(CC) $(CFLAGS) $(RELCFLAGS) -o $(RELEXE) $^ -lm
 
 $(RELDIR)/%.o: $(SRCDIR)/%.c
-	$(CC) -c $(CFLAGS) $(RELCFLAGS) -o $@ $<
+	$(CC) -c $(CFLAGS) $(RELCFLAGS) $(DEPFLAGS) -o $@ $<
 
 #
 # CGI rules
@@ -110,7 +115,7 @@ $(CGIEXE): $(CGIOBJS)
 
 # Warning: overlaps with $(RELDIR)/%.o: $(SRCDIR)/%.c
 $(CGIDIR)/%.o: $(SRCDIR)/%.c
-	$(CC) -c $(CGICFLAGS) $(RELCFLAGS) -o $@ $<
+	$(CC) -c $(CGICFLAGS) $(RELCFLAGS) $(DEPFLAGS) -o $@ $<
 
 #
 # CGI DEBUG rules
@@ -122,7 +127,7 @@ $(CGIDEXE): $(CGIDOBJS)
 
 # Warnging: overlaps with $(DBGDIR)/%.o: $(SRCDIR)/%.c
 $(CGIDDIR)/%.o: $(SRCDIR)/%.c
-	$(CC) -c $(CFLAGS) $(DBGCFLAGS) -o $@ $<
+	$(CC) -c $(CFLAGS) $(DBGCFLAGS) $(DEPFLAGS) -o $@ $<
 
 #
 # Test rules
@@ -137,7 +142,7 @@ $(GENEXE): $(GENOBJS)
 	$(CC) $(CFLAGS) $(GENCFLAGS) -o $@ $^ -lm
 
 $(GENDIR)/%.o: $(SRCDIR)/%.c
-	$(CC) -c $(CFLAGS) $(GENCFLAGS) -o $@ $<
+	$(CC) -c $(CFLAGS) $(GENCFLAGS) $(DEPFLAGS) -o $@ $<
 
 #
 # Other rules
@@ -151,7 +156,9 @@ $(SRCDIR)/gitversion.c: .git/HEAD .git/index
 remake: clean all
 
 clean:
-	rm -f $(RELEXE) $(RELOBJS) $(DBGEXE) $(DBGOBJS) $(CGIEXE) $(CGIDEXE) ${CGIOBJS} ${GENOBJS} ${GENEXE} $(SRCDIR)/gitversion.c $(RELDIR)/gitversion.o $(RELDIR)/version.o
+	rm -f $(RELEXE) $(RELOBJS) $(DBGEXE) $(DBGOBJS) $(CGIEXE) $(CGIDEXE) $(CGIDOBJS) ${CGIOBJS} ${GENOBJS} ${GENEXE} $(DEPS) $(SRCDIR)/gitversion.c $(RELDIR)/gitversion.o $(RELDIR)/version.o $(RELDIR)/gitversion.d $(RELDIR)/version.d
 
 install: release
 	cp $(RELEXE) $(INSTALL_DIR)
+
+-include $(DEPS)
