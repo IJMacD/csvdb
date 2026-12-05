@@ -56,10 +56,16 @@ static int looksLikeQueryStart(const char *query, size_t i);
 static int rewriteDateIntervalArithmetic(struct Node *node);
 
 /**
- * After consuming '-', parse a numeric simple node and prepend '-'.
- * Returns -1 on error; flags otherwise.
+ * One arithmetic primary: unary minus, a parenthesized expression or scalar
+ * subquery, or a simple field / literal / call. Does not consume + − * / %.
  */
-static int parseNegatedNumeric(
+static int parseOperand(
+    const char *query,
+    size_t *index,
+    struct Node *node,
+    struct Query *q);
+
+static int parseUnaryMinus(
     const char *query,
     size_t *index,
     struct Node *node,
@@ -906,6 +912,233 @@ static int parseFunction(const char *value, const char *query, size_t *index, st
 #define MAX_PARENS 10
 
 /**
+ * ".5" — is_numeric() rejects a leading dot, but "-.5" is a numeric literal.
+ */
+static int is_fractional_literal(const char *text)
+{
+    if (text[0] != '.' || !isdigit((unsigned char)text[1]))
+    {
+        return 0;
+    }
+
+    for (const char *p = text + 2; *p != '\0'; p++)
+    {
+        if (!isdigit((unsigned char)*p))
+        {
+            return 0;
+        }
+    }
+
+    return 1;
+}
+
+static void toggleNumericSign(char *text)
+{
+    size_t len = strlen(text);
+
+    if (text[0] == '-')
+    {
+        memmove(text, text + 1, len);
+        if (text[0] == '.')
+        {
+            len = strlen(text);
+            if (len + 1 < MAX_FIELD_LENGTH)
+            {
+                memmove(text + 1, text, len + 1);
+                text[0] = '0';
+            }
+        }
+        return;
+    }
+
+    if (text[0] == '.' && len + 2 < MAX_FIELD_LENGTH)
+    {
+        memmove(text + 2, text, len + 1);
+        text[0] = '-';
+        text[1] = '0';
+        return;
+    }
+
+    if (len + 1 < MAX_FIELD_LENGTH)
+    {
+        memmove(text + 1, text, len + 1);
+        text[0] = '-';
+    }
+}
+
+/**
+ * Negate a primary. Numeric constants fold into a signed literal so existing
+ * plans stay " -2 " rather than " 0 - 2 ". Anything else becomes (0 - expr),
+ * wrapped in parentheses: unary minus binds tighter than * / %, and those
+ * operators would otherwise sink into a bare subtraction while the tree is
+ * still being built.
+ */
+static void negateParsedNode(struct Node *node)
+{
+    if (node->function == FUNC_UNITY && node->child_count == 0)
+    {
+        if (node->field.index != FIELD_CONSTANT &&
+            is_fractional_literal(node->field.text))
+        {
+            size_t len = strlen(node->field.text);
+            if (len + 1 < MAX_FIELD_LENGTH)
+            {
+                memmove(node->field.text + 1, node->field.text, len + 1);
+                node->field.text[0] = '0';
+            }
+            node->field.index = FIELD_CONSTANT;
+            node->field.table_id = TABLE_NONE;
+        }
+
+        if (node->field.index == FIELD_CONSTANT && is_numeric(node->field.text))
+        {
+            toggleNumericSign(node->field.text);
+            return;
+        }
+    }
+
+    struct Node saved = *node;
+    struct Node *saved_filter = node->filter;
+
+    node->children = NULL;
+    node->child_count = 0;
+    node->subquery = NULL;
+    node->filter = saved_filter;
+    node->function = FUNC_PARENS;
+    node->field.text[0] = '\0';
+    node->field.index = FIELD_UNKNOWN;
+    node->field.table_id = TABLE_NONE;
+
+    struct Node *sub = addChildNode(node);
+    sub->function = FUNC_SUB;
+
+    struct Node *zero = addChildNode(sub);
+    zero->function = FUNC_UNITY;
+    zero->field.index = FIELD_CONSTANT;
+    zero->field.table_id = TABLE_NONE;
+    strcpy(zero->field.text, "0");
+
+    struct Node *expr = addChildNode(sub);
+    *expr = saved;
+    expr->alias[0] = '\0';
+    expr->filter = NULL;
+}
+
+/**
+ * index points at '-'. '--' is a comment and must not reach here.
+ */
+static int parseUnaryMinus(
+    const char *query,
+    size_t *index,
+    struct Node *node,
+    struct Query *q)
+{
+    (*index)++;
+
+    int flags = parseOperand(query, index, node, q);
+    if (flags < 0)
+    {
+        return flags;
+    }
+
+    negateParsedNode(node);
+    return flags;
+}
+
+/**
+ * '(' at *index. Scalar subquery, or a grouped expression whose operators
+ * belong inside the parentheses.
+ */
+static int parseParenOperand(
+    const char *query,
+    size_t *index,
+    struct Node *node,
+    struct Query *q)
+{
+    size_t paren_start = *index;
+    (*index)++;
+    skipWhitespace(query, index);
+
+    if (looksLikeQueryStart(query, *index))
+    {
+        int len = find_matching_parenthesis(query + paren_start);
+
+        if (len < 2)
+        {
+            fprintf(stderr, "Empty subquery\n");
+            return -1;
+        }
+
+        char *sql = malloc((size_t)(len - 1));
+        if (sql == NULL)
+        {
+            fprintf(stderr, "Out of memory\n");
+            return -1;
+        }
+        memcpy(sql, query + paren_start + 1, (size_t)(len - 2));
+        sql[len - 2] = '\0';
+
+        struct Query *sq = parseOwnedQuery(sql);
+        free(sql);
+        if (sq == NULL)
+        {
+            return -1;
+        }
+
+        node->field.text[0] = '\0';
+        node->field.index = FIELD_CONSTANT;
+        node->field.table_id = TABLE_NONE;
+        node->function = FUNC_SUBQUERY;
+        node->child_count = 0;
+        node->subquery = sq;
+
+        *index = paren_start + (size_t)len;
+        return 0;
+    }
+
+    node->function = FUNC_PARENS;
+    struct Node *root = addChildNode(node);
+
+    int flags = parseNode(query, index, root, q);
+    if (flags < 0)
+    {
+        return flags;
+    }
+
+    if (query[*index] != ')')
+    {
+        fprintf(stderr, "Expecting ')' after expression\n");
+        return -1;
+    }
+
+    (*index)++;
+    return flags;
+}
+
+static int parseOperand(
+    const char *query,
+    size_t *index,
+    struct Node *node,
+    struct Query *q)
+{
+    skipWhitespace(query, index);
+
+    /* A second '-' immediately after this one is the '--' comment marker.
+     * skipWhitespace above already consumed a comment that started here. */
+    if (query[*index] == '-' && query[*index + 1] != '-')
+    {
+        return parseUnaryMinus(query, index, node, q);
+    }
+
+    if (query[*index] == '(')
+    {
+        return parseParenOperand(query, index, node, q);
+    }
+
+    return parseSimpleNode(query, index, node, q);
+}
+
+/**
  * @brief Parses simple nodes and maths nodes:
  *
  *  Simple nodes: => <node>
@@ -929,101 +1162,13 @@ int parseNode(
     struct Node *node,
     struct Query *q)
 {
-    skipWhitespace(query, index);
-
-    int flags = 0;
-
-    if (query[*index] == '(')
+    /* One primary, then operators. A unary minus or parenthesized group is
+     * a primary: parsing the right-hand side with parseNode would consume
+     * later, looser operators (1 * -b + 3 must be (1 * -b) + 3). */
+    int flags = parseOperand(query, index, node, q);
+    if (flags < 0)
     {
-        size_t paren_start = *index;
-        (*index)++;
-        // Allow whitespace/newlines between '(' and the query-start keyword
-        // so multiline forms like `= ANY (\n  WHERE …)` parse as subqueries.
-        skipWhitespace(query, index);
-
-        // Check to see if it looks like a subquery (any valid query start)
-        if (looksLikeQueryStart(query, *index))
-        {
-            int len = find_matching_parenthesis(query + paren_start);
-
-            // Scalar expression subquery: parse once into a nested Query AST.
-            // Evaluated via FUNC_SUBQUERY (supports correlation by cloning +
-            // outer bind). FROM (subquery) AS t uses Table.subquery in parse.c.
-            // Body is not limited by MAX_FIELD_LENGTH / MAX_TABLE_LENGTH.
-            if (len < 2)
-            {
-                fprintf(stderr, "Empty subquery\n");
-                return -1;
-            }
-
-            char *sql = malloc((size_t)(len - 1));
-            if (sql == NULL)
-            {
-                fprintf(stderr, "Out of memory\n");
-                return -1;
-            }
-            memcpy(sql, query + paren_start + 1, (size_t)(len - 2));
-            sql[len - 2] = '\0';
-
-            struct Query *sq = parseOwnedQuery(sql);
-            free(sql);
-            if (sq == NULL)
-            {
-                return -1;
-            }
-
-            node->field.text[0] = '\0';
-            node->field.index = FIELD_CONSTANT;
-            node->field.table_id = TABLE_NONE;
-            node->function = FUNC_SUBQUERY;
-            node->child_count = 0;
-            node->subquery = sq;
-
-            *index = paren_start + (size_t)len;
-        }
-        else
-        {
-            node->function = FUNC_PARENS;
-            struct Node *root = addChildNode(node);
-
-            flags |= parseNode(query, index, root, q);
-
-            if (flags < 0)
-            {
-                return flags;
-            }
-
-            if (query[*index] != ')')
-            {
-                fprintf(stderr, "Expecting ')' after expression\n");
-                return -1;
-            }
-
-            (*index)++;
-        }
-    }
-    else if (
-        query[*index] == '-' &&
-        (isdigit((unsigned char)query[*index + 1]) || query[*index + 1] == '.'))
-    {
-        // Unary minus before a numeric literal (e.g. ABS(-3.5), ROUND(x, -2))
-        (*index)++;
-        flags |= parseNegatedNumeric(query, index, node, q);
-
-        if (flags < 0)
-        {
-            return flags;
-        }
-    }
-    else
-    {
-        // Parse first simple node
-        flags |= parseSimpleNode(query, index, node, q);
-
-        if (flags < 0)
-        {
-            return flags;
-        }
+        return flags;
     }
 
     while (query[*index] != '\0' && query[*index] != ';')
@@ -1037,53 +1182,11 @@ int parseNode(
 
         struct Node *next_child = constructExpressionTree(node, fn);
 
-        skipWhitespace(query, index);
+        flags |= parseOperand(query, index, next_child, q);
 
-        if (query[*index] == '(')
+        if (flags < 0)
         {
-            (*index)++;
-            next_child->function = FUNC_PARENS;
-            next_child = addChildNode(next_child);
-
-            flags |= parseNode(query, index, next_child, q);
-
-            if (flags < 0)
-            {
-                return flags;
-            }
-
-            if (query[*index] != ')')
-            {
-                fprintf(stderr, "Expecting ')' after expression\n");
-                return -1;
-            }
-
-            (*index)++;
-        }
-        else if (
-            query[*index] == '-' &&
-            (isdigit((unsigned char)query[*index + 1]) ||
-             query[*index + 1] == '.'))
-        {
-            // Unary minus after an operator (e.g. 1 + -2, 'P1Y' * -1).
-            // Must not call parseNode here — it would steal lower-precedence
-            // operators from the left-associative tree (1 * -2 + 3).
-            (*index)++;
-            flags |= parseNegatedNumeric(query, index, next_child, q);
-
-            if (flags < 0)
-            {
-                return flags;
-            }
-        }
-        else
-        {
-            flags |= parseSimpleNode(query, index, next_child, q);
-
-            if (flags < 0)
-            {
-                return flags;
-            }
+            return flags;
         }
     }
 
@@ -1770,36 +1873,6 @@ static int hasKeywordAt(const char *query, size_t i, const char *keyword)
     }
 
     return 1;
-}
-
-static int parseNegatedNumeric(
-    const char *query,
-    size_t *index,
-    struct Node *node,
-    struct Query *q)
-{
-    int flags = parseSimpleNode(query, index, node, q);
-
-    if (flags < 0)
-    {
-        return flags;
-    }
-
-    if (node->function == FUNC_UNITY &&
-        node->field.index == FIELD_CONSTANT &&
-        is_numeric(node->field.text))
-    {
-        size_t len = strlen(node->field.text);
-        if (len + 1 < MAX_FIELD_LENGTH)
-        {
-            memmove(node->field.text + 1, node->field.text, len + 1);
-            node->field.text[0] = '-';
-        }
-        return flags;
-    }
-
-    fprintf(stderr, "Unsupported unary minus expression\n");
-    return -1;
 }
 
 static int isCalendarIntervalNode(const struct Node *node)

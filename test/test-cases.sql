@@ -498,3 +498,8 @@ SELECT '10:24:00' - '08:46:00' > 1000;
 SELECT '10:24:00' - 60;
 SELECT '00:00:10' - 70;
 SELECT CAST(-5880 AS DURATION), CAST(-90 AS DURATION), CAST(-30 AS DURATION);
+-- Unary minus on columns, calls, and groups (tighter than * /)
+SELECT -.5 AS frac, - 2 AS spaced, 1 + -3 AS after_op;
+SELECT -b * 3 AS mul, -(b * 3) AS group_mul, -b + 3 AS add, 2 * -b + 3 AS prec, - -b AS dbl, -SQRT(-1) AS neg_i FROM (SELECT 4 AS b) AS t;
+SELECT (-b + SQRT(b * b - 4 * a * c)) / (2 * a) AS pos, (-b - SQRT(b * b - 4 * a * c)) / (2 * a) AS neg FROM (SELECT 1 AS a, 0 AS b, 1 AS c) AS t;
+FROM (SELECT 4 AS b) AS t WHERE -b < 0 AND -b * 2 = -8 SELECT b;

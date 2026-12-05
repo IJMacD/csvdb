@@ -326,6 +326,7 @@ Complex values are duck-typed strings in canonical form `a+bi` / `a-bi` (no spac
 | Op | Meaning |
 |----|---------|
 | `+` `-` `*` `/` `%` | Arithmetic (also date/time arithmetic; see below) |
+| `-x` | Unary minus. Negates the next literal, column, function call, or parenthesized expression, and binds tighter than `*` `/` `%` (`-b * c` is `(-b) * c`). A numeric literal is stored as a signed constant (`-2`, `-0.5`). `--` starts a comment, so a double negative is `- -x` or `-(-x)` |
 | `\|\|` | String concatenation |
 
 **Comparison / boolean** (in `WHERE` / `ON` / `HAVING` / `FILTER`)
@@ -349,9 +350,9 @@ Complex values are duck-typed strings in canonical form `a+bi` / `a-bi` (no spac
 From tightest to loosest:
 
 1. Parentheses — scalar expressions and boolean groups
-2. Function calls
+2. Unary `-` and function calls
 3. `*` `/` `%`
-4. `+` `-`
+4. `+` `-` (binary)
 5. `||`
 6. Comparisons (`=` `!=` `<` `<=` `>` `>=` `LIKE` `BETWEEN` `IN` `IS`)
 7. `AND`
@@ -362,6 +363,7 @@ Examples:
 ```sql
 SELECT 5 + 3 * 3;                          -- 14
 SELECT (5 + 3) * 3;                        -- 24
+SELECT -b * 3 FROM (SELECT 4 AS b) AS t;   -- -12  ((-b) * 3)
 WHERE value = 1 OR value = 13 AND name = 'Nope';     -- value = 1 OR (value = 13 AND …)
 WHERE (value = 1 OR value = 13) AND name != 'Nope';  -- both values, then AND
 ```
