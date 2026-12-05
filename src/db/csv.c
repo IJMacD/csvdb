@@ -188,7 +188,38 @@ static int measureLine(FILE *f, size_t byte_offset)
 
 static int indexLines(struct DB *db)
 {
+    if (fseek(db->file, 0, SEEK_END) != 0)
+    {
+        return -1;
+    }
+    long file_size = ftell(db->file);
+    if (file_size < 0)
+    {
+        return -1;
+    }
+    if (file_size == 0)
+    {
+        if (db->line_indices != NULL)
+        {
+            free(db->line_indices);
+        }
+        db->line_indices = malloc(sizeof(db->line_indices[0]));
+        if (db->line_indices == NULL)
+        {
+            fprintf(stderr, "Unable to allocate memory for line_indices\n");
+            csvdb_fatal(-1);
+        }
+        db->line_indices[0] = 0;
+        db->_record_count = 0;
+        return 0;
+    }
+
     int line_count = countLines(db->file);
+    if (line_count < 1)
+    {
+        db->_record_count = 0;
+        return -1;
+    }
 
     db->_record_count = line_count - 1;
 
@@ -199,6 +230,11 @@ static int indexLines(struct DB *db)
     }
 
     db->line_indices = malloc((sizeof db->line_indices[0]) * (line_count + 1));
+    if (db->line_indices == NULL)
+    {
+        fprintf(stderr, "Unable to allocate memory for line_indices\n");
+        csvdb_fatal(-1);
+    }
 
     size_t buffer_size = 1024;
     int count = 0;
@@ -320,6 +356,26 @@ char *csv_getFieldName(struct DB *db, int field_index)
     return "\0";
 }
 
+/* Store one field byte and keep a spare slot for the NUL. */
+static int appendRecordByte(
+    char *value,
+    size_t *char_index,
+    size_t value_max_length,
+    char byte)
+{
+    if (value_max_length == 0 || *char_index + 1 >= value_max_length)
+    {
+        if (value_max_length > 0 && *char_index < value_max_length)
+        {
+            value[*char_index] = '\0';
+        }
+        return -1;
+    }
+
+    value[(*char_index)++] = byte;
+    return 0;
+}
+
 /**
  * Returns the number of bytes read, or -1 on error
  */
@@ -352,6 +408,11 @@ int csv_getRecordValue(
         return -1;
     }
 
+    if (value_max_length == 0)
+    {
+        return -1;
+    }
+
     size_t buffer_size = 1024;
     char buffer[buffer_size];
     size_t read_size;
@@ -378,29 +439,47 @@ int csv_getRecordValue(
                 if (buffer[i] == '"')
                 {
                     // We found a quote. It could be at the end of the field or
-                    // could be escaping another quote
-
-                    // Move on and see what we get
-                    i++;
+                    // could be escaping another quote. The next byte may be
+                    // the first byte of the following read.
+                    int next = 0;
+                    if (i + 1 < read_size)
+                    {
+                        next = (unsigned char)buffer[++i];
+                    }
+                    else
+                    {
+                        unsigned char extra;
+                        if (fread(&extra, 1, 1, db->file) == 1)
+                        {
+                            next = extra;
+                        }
+                    }
 
                     if (quoted_flag)
                     {
-                        if (buffer[i] == '"')
+                        if (next == '"')
                         {
                             // found two double quotes, copy one to output
-                            value[char_index++] = '"';
+                            if (appendRecordByte(
+                                    value,
+                                    &char_index,
+                                    value_max_length,
+                                    '"') < 0)
+                            {
+                                return -1;
+                            }
                         }
                         // If we find comma or newline immediately after one double
                         // quote then it must be the end of the field.
                         else if (
-                            buffer[i] == ',' ||
-                            buffer[i] == '\n' ||
-                            buffer[i] == '\r' ||
-                            buffer[i] == '\0')
+                            next == ',' ||
+                            next == '\n' ||
+                            next == '\r' ||
+                            next == '\0')
                         {
                             // finish off the string and return the length
                             value[char_index] = '\0';
-                            return char_index;
+                            return (int)char_index;
                         }
                         else
                         {
@@ -422,20 +501,19 @@ int csv_getRecordValue(
                 {
                     // finish off the string and return the length
                     value[char_index] = '\0';
-                    return char_index;
+                    return (int)char_index;
                 }
                 // Otherwise jsut a normal byte in the string
                 else
                 {
-                    // Copy the current byte
-                    value[char_index++] = buffer[i];
-                }
-
-                // If we've run out of storage space
-                if (char_index > value_max_length)
-                {
-                    value[char_index - 1] = '\0';
-                    return -1;
+                    if (appendRecordByte(
+                            value,
+                            &char_index,
+                            value_max_length,
+                            buffer[i]) < 0)
+                    {
+                        return -1;
+                    }
                 }
             }
             else
@@ -460,8 +538,12 @@ int csv_getRecordValue(
     // Getting the very last record from the file
     if (current_field_index == field_index)
     {
+        if (char_index >= value_max_length)
+        {
+            return -1;
+        }
         value[char_index] = '\0';
-        return char_index;
+        return (int)char_index;
     }
 
     // Ran out of file
@@ -474,13 +556,25 @@ static void prepareHeaders(struct DB *db)
 
     int header_length = measureLine(db->file, 0);
 
-    if (header_length < 0)
+    if (header_length < 1)
     {
-        fprintf(stderr, "Something went wrong measuring header\n");
-        csvdb_fatal(-1);
+        db->field_count = 0;
+        db->fields = malloc(1);
+        if (db->fields == NULL)
+        {
+            fprintf(stderr, "Unable to allocate memory for header\n");
+            csvdb_fatal(-1);
+        }
+        db->fields[0] = '\0';
+        return;
     }
 
     db->fields = malloc(header_length);
+    if (db->fields == NULL)
+    {
+        fprintf(stderr, "Unable to allocate memory for header\n");
+        csvdb_fatal(-1);
+    }
 
     if (fseek(db->file, 0, SEEK_SET))
     {
@@ -500,6 +594,7 @@ static void prepareHeaders(struct DB *db)
     // Suppoprt Excel CSV UTF-8.
     // Check for BOM
     if (
+        header_length >= 3 &&
         db->fields[0] == '\xef' &&
         db->fields[1] == '\xbb' &&
         db->fields[2] == '\xbf')

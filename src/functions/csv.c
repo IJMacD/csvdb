@@ -11,6 +11,10 @@ int is_end_of_field (const char c) {
 int csv_get_record_from_line (const char *in_ptr, int field_index, char *out_ptr, size_t max_length) {
     int current_field_index = 0;
 
+    if (max_length == 0) {
+        return -1;
+    }
+
     char *out_start_ptr = out_ptr;
     char *out_end_ptr = out_ptr + max_length;
 
@@ -28,8 +32,8 @@ int csv_get_record_from_line (const char *in_ptr, int field_index, char *out_ptr
             in_ptr++;
         }
 
-        // Consume whole field
-        while (quoted_flag || !is_end_of_field(*in_ptr)) {
+        /* An unclosed quote used to keep reading after the terminating NUL. */
+        while (*in_ptr != '\0' && (quoted_flag || !is_end_of_field(*in_ptr))) {
             if (*in_ptr == '"') {
                 in_ptr++;
 
@@ -38,24 +42,23 @@ int csv_get_record_from_line (const char *in_ptr, int field_index, char *out_ptr
                 }
             }
 
-            // If we're in the correct field, copy to output
+            // If we're in the correct field, copy to output.
+            // One byte stays free so the NUL below stays inside the buffer.
             if (current_field_index == field_index) {
-                *(out_ptr++) = *in_ptr;
-
-                // Have we run out of space?
-                if (out_ptr == out_end_ptr) {
-                    out_ptr--;
-                    break;
+                if ((size_t)(out_end_ptr - out_ptr) < 2) {
+                    *out_ptr = '\0';
+                    return -1;
                 }
+                *(out_ptr++) = *in_ptr;
             }
 
             in_ptr++;
         }
 
         if (current_field_index == field_index) {
-            *(out_ptr++) = '\0';
+            *out_ptr = '\0';
 
-            return out_ptr - out_start_ptr;
+            return (int)(out_ptr - out_start_ptr + 1);
         }
 
         if (*in_ptr == ',') {

@@ -343,6 +343,11 @@ int tsv_getRecordValue(
         return -1;
     }
 
+    if (value_max_length == 0)
+    {
+        return -1;
+    }
+
     long file_offset = db->line_indices[record_index + 1];
 
     if (fseek(db->file, file_offset, SEEK_SET))
@@ -387,14 +392,17 @@ int tsv_getRecordValue(
                     return char_index;
                 }
 
-                // Copy the current byte
-                value[char_index++] = buffer[i];
-
-                // If we've run out of storage space
-                if (char_index > value_max_length)
+                // Leave room for the terminating NUL.
+                if (char_index + 1 >= value_max_length)
                 {
+                    if (value_max_length > 0)
+                    {
+                        value[char_index] = '\0';
+                    }
                     return -1;
                 }
+
+                value[char_index++] = buffer[i];
             }
             else
             {
@@ -417,8 +425,12 @@ int tsv_getRecordValue(
     // Getting the very last record from the file
     if (current_field_index == field_index)
     {
+        if (value_max_length == 0 || char_index >= value_max_length)
+        {
+            return -1;
+        }
         value[char_index] = '\0';
-        return char_index;
+        return (int)char_index;
     }
 
     // Ran out of file

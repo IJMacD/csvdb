@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 
@@ -14,11 +15,10 @@
  */
 int view_openDB(struct DB *db, const char *filename, char **resolved)
 {
-    char filename_buffer[FILENAME_MAX] = {0};
-    char query_buffer[FILENAME_MAX] = {0};
+    char filename_buffer[FILENAME_MAX];
     FILE *f;
 
-    int len = strlen(filename);
+    size_t len = strlen(filename);
     if (len > 4 && strcmp(filename + len - 4, ".sql") == 0)
     {
         f = fopen(filename, "r");
@@ -30,7 +30,15 @@ int view_openDB(struct DB *db, const char *filename, char **resolved)
     }
     else
     {
-        sprintf(filename_buffer, "%s.sql", filename);
+        int n = snprintf(
+            filename_buffer,
+            sizeof(filename_buffer),
+            "%s.sql",
+            filename);
+        if (n < 0 || (size_t)n >= sizeof(filename_buffer))
+        {
+            return -1;
+        }
         f = fopen(filename_buffer, "r");
 
         if (f && resolved != NULL)
@@ -44,21 +52,39 @@ int view_openDB(struct DB *db, const char *filename, char **resolved)
         return -1;
     }
 
-    size_t count = fread(query_buffer, 1, 1024, f);
+    if (fseek(f, 0, SEEK_END) != 0)
+    {
+        fclose(f);
+        return -1;
+    }
+    long size = ftell(f);
+    if (size < 0 || fseek(f, 0, SEEK_SET) != 0)
+    {
+        fclose(f);
+        return -1;
+    }
 
+    char *query = malloc((size_t)size + 1);
+    if (query == NULL)
+    {
+        fclose(f);
+        fprintf(stderr, "Out of memory\n");
+        return -1;
+    }
+
+    size_t count = fread(query, 1, (size_t)size, f);
     fclose(f);
+    query[count] = '\0';
 
     if (count == 0)
     {
+        free(query);
         fprintf(stderr, "File '%s' was empty\n", filename);
         return -1;
     }
 
-    query_buffer[count] = '\0';
-
-    // select_subquery_mem() will execute the view, and write the results to a
-    // memory buffer handing off to CSV_MEM
-    int result = select_subquery_mem(query_buffer, db, NULL);
+    int result = select_subquery_mem(query, db, NULL);
+    free(query);
     if (result < 0)
     {
         return -1;
