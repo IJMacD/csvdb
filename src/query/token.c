@@ -225,6 +225,54 @@ int getQuotedToken (
     return quoted_flag;
 }
 
+int getPathToken (
+    const char *string,
+    size_t *index,
+    char *token,
+    int token_max_length
+) {
+    skipWhitespace(string, index);
+
+    if (string[*index] == '\0') {
+        token[0] = '\0';
+        return -1;
+    }
+
+    if (string[*index] == '"') {
+        return getQuotedToken(string, index, token, token_max_length);
+    }
+
+    int start_index = *index;
+
+    while (string[*index] != '\0') {
+        char c = string[*index];
+
+        /* Leave block comments for skipWhitespace. */
+        if (c == '/' && string[*index + 1] == '*') {
+            break;
+        }
+
+        if (c == '/' || isTokenChar(c)) {
+            (*index)++;
+            continue;
+        }
+
+        break;
+    }
+
+    int token_length = *index - start_index;
+
+    if (token_length == 0 || token_length > token_max_length) {
+        token[0] = '\0';
+        return -1;
+    }
+
+    memcpy(token, string + start_index, token_length);
+    token[token_length] = '\0';
+
+    return 0;
+}
+
 int getNumericToken (const char *string, size_t *index) {
     char val[10];
     getToken(string, index, val, 10);

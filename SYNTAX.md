@@ -92,6 +92,8 @@ FROM (VALUES ('a',1),('b',2)) AS t (first, second);
 ```
 
 - FROM / CTE subquery bodies are parsed into a heap `Query` (not stuffed into the table name), so they are not limited to 255 bytes.
+- An unquoted table path may contain `/` (`FROM dir/phonebook.csv`, `FROM ~/phonebook.csv`, `FROM /tmp/phonebook.csv`). `/` is still division in expressions. A path with spaces still needs double quotes.
+- A leading `~` or `~/` in a file path expands to `$HOME` when the file is opened (including quoted paths, `-i`/`-o`/`-f`, `CREATE`, and `INSERT`). `~user` is not expanded.
 - Comma joins are cross joins (predicates go in `WHERE` / `ON`).
 - Supported join keywords: `JOIN`, `INNER JOIN`, `CROSS JOIN`, `LEFT [OUTER] JOIN`, `RIGHT [OUTER] JOIN`.
 - `CROSS JOIN` is a Cartesian product only — `ON` / `USING` are rejected (use `INNER JOIN`).

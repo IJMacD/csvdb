@@ -108,7 +108,7 @@ static int parse_value_token(const char **pp, char *out, size_t out_sz)
  * Expand a leading ~/ or bare ~ to $HOME. Writes into out.
  * Returns 0 on success.
  */
-static int expand_path(const char *in, char *out, size_t out_sz)
+int csvdb_expand_path(const char *in, char *out, size_t out_sz)
 {
     if (in[0] != '~')
     {
@@ -208,7 +208,7 @@ static int add_path_entry(
     }
 
     char expanded[CSVDB_MAX_PATH_LEN];
-    if (expand_path(raw, expanded, sizeof(expanded)) != 0)
+    if (csvdb_expand_path(raw, expanded, sizeof(expanded)) != 0)
     {
         fprintf(stderr, "csvdb config: bad %s path: %s\n", what, raw);
         return -1;
@@ -457,7 +457,7 @@ static void parse_file(struct CsvdbConfig *cfg, FILE *f)
                 continue;
             }
             char expanded[CSVDB_MAX_PATH_LEN];
-            if (expand_path(token, expanded, sizeof(expanded)) != 0)
+            if (csvdb_expand_path(token, expanded, sizeof(expanded)) != 0)
             {
                 fprintf(
                     stderr,

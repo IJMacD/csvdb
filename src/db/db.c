@@ -242,6 +242,15 @@ int openDB (struct DB *db, const char *filename, char **resolved) {
         return csvMem_openDB(db, filename + 7, resolved);
     }
 
+    char expanded[FILENAME_MAX];
+    if (filename[0] == '~') {
+        if (csvdb_expand_path(filename, expanded, sizeof(expanded)) != 0) {
+            fprintf(stderr, "Unable to expand path: '%s'\n", filename);
+            return -1;
+        }
+        filename = expanded;
+    }
+
     for (enum VFSType i = 1; i < VFS_COUNT; i++) {
         int (*vfs_openDB) (struct DB *, const char *filename, char **resolved)
             = VFS_Table[i].openDB;
@@ -270,7 +279,10 @@ int openDB (struct DB *db, const char *filename, char **resolved) {
     // We haven't found the file yet. Try adding '.csv' and checking again.
     if (!f) {
         char buffer[FILENAME_MAX];
-        sprintf(buffer, "%s.csv", filename);
+        int n = snprintf(buffer, sizeof(buffer), "%s.csv", filename);
+        if (n < 0 || (size_t)n >= sizeof(buffer)) {
+            return -1;
+        }
         f = fopen_regular(buffer, "r");
 
         if (!f) {

@@ -171,7 +171,7 @@ int parseQuery(struct Query *q, const char *query, const char **end_ptr)
 
         char name[MAX_TABLE_LENGTH] = {0};
 
-        getQuotedToken(query, &index, name, MAX_FIELD_LENGTH);
+        getPathToken(query, &index, name, MAX_FIELD_LENGTH);
 
         if (name[0] == '\0')
         {
@@ -634,7 +634,7 @@ int parseQuery(struct Query *q, const char *query, const char **end_ptr)
                 }
                 else
                 {
-                    getQuotedToken(
+                    getPathToken(
                         query,
                         &index,
                         table->name,

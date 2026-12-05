@@ -42,6 +42,17 @@ static int makeDB(struct DB *db, FILE *f)
  */
 int csv_openDB(struct DB *db, const char *filename, char **resolved)
 {
+    char expanded[FILENAME_MAX];
+    if (filename[0] == '~')
+    {
+        if (csvdb_expand_path(filename, expanded, sizeof(expanded)) != 0)
+        {
+            fprintf(stderr, "Unable to expand path: '%s'\n", filename);
+            return -1;
+        }
+        filename = expanded;
+    }
+
     FILE *f = fopen_regular(filename, "r+");
 
     if (f && resolved != NULL)
@@ -52,7 +63,11 @@ int csv_openDB(struct DB *db, const char *filename, char **resolved)
     if (!f)
     {
         char buffer[FILENAME_MAX];
-        sprintf(buffer, "%s.csv", filename);
+        int n = snprintf(buffer, sizeof(buffer), "%s.csv", filename);
+        if (n < 0 || (size_t)n >= sizeof(buffer))
+        {
+            return -1;
+        }
         f = fopen_regular(buffer, "r+");
 
         if (!f)
@@ -673,8 +688,28 @@ enum IndexSearchType csv_findIndex(
         return INDEX_NONE;
     }
 
-    char index_filename[
-        CSVDB_MAX_PATH_LEN + MAX_TABLE_LENGTH + MAX_FIELD_LENGTH + 16];
+    char expanded_table[FILENAME_MAX];
+    if (table_name[0] == '~')
+    {
+        if (csvdb_expand_path(table_name, expanded_table, sizeof(expanded_table)) != 0)
+        {
+            return INDEX_NONE;
+        }
+        table_name = expanded_table;
+    }
+
+    char expanded_field[FILENAME_MAX];
+    if (field_name[0] == '~')
+    {
+        if (csvdb_expand_path(field_name, expanded_field, sizeof(expanded_field)) != 0)
+        {
+            return INDEX_NONE;
+        }
+        field_name = expanded_field;
+        field_len = strlen(field_name);
+    }
+
+    char index_filename[FILENAME_MAX + MAX_FIELD_LENGTH + 16];
 
     FILE *f = NULL;
 
@@ -686,7 +721,7 @@ enum IndexSearchType csv_findIndex(
 
         if (!f)
         {
-            char with_csv[MAX_TABLE_LENGTH + MAX_FIELD_LENGTH + 5];
+            char with_csv[FILENAME_MAX + 8];
             if (field_len + 4 < sizeof(with_csv))
             {
                 memcpy(with_csv, field_name, field_len);
@@ -715,7 +750,7 @@ enum IndexSearchType csv_findIndex(
     {
         // Start trying auto names
 
-        char table_filename[MAX_TABLE_LENGTH];
+        char table_filename[FILENAME_MAX];
 
         // If the table name ends in '.csv' remove that before searching for a
         // matching index
@@ -826,6 +861,41 @@ enum IndexSearchType csv_findIndex(
 }
 
 /**
+ * Expand a leading ~ and ensure a .csv suffix. Returns 0 on success.
+ */
+static int csv_user_filename(
+    const char *name,
+    char *filename,
+    size_t filename_sz)
+{
+    char expanded[FILENAME_MAX];
+    if (csvdb_expand_path(name, expanded, sizeof(expanded)) != 0)
+    {
+        fprintf(stderr, "Unable to expand path: '%s'\n", name);
+        return -1;
+    }
+
+    size_t len = strlen(expanded);
+    int n;
+    if (len >= 4 && strcmp(expanded + len - 4, ".csv") == 0)
+    {
+        n = snprintf(filename, filename_sz, "%s", expanded);
+    }
+    else
+    {
+        n = snprintf(filename, filename_sz, "%s.csv", expanded);
+    }
+
+    if (n < 0 || (size_t)n >= filename_sz)
+    {
+        fprintf(stderr, "Path too long: '%s'\n", name);
+        return -1;
+    }
+
+    return 0;
+}
+
+/**
  * @brief Creates an empty table from a string of headers
  *
  * @param db
@@ -839,16 +909,11 @@ int csv_fromHeaders(
     const char *name,
     const char *headers)
 {
-    char filename[MAX_TABLE_LENGTH];
+    char filename[FILENAME_MAX];
 
-    int len = strlen(name);
-    if (strcmp(name + len - 4, ".csv") == 0)
+    if (csv_user_filename(name, filename, sizeof(filename)) != 0)
     {
-        strcpy(filename, name);
-    }
-    else
-    {
-        sprintf(filename, "%s.csv", name);
+        return -1;
     }
 
     FILE *f = fopen(filename, "w");
@@ -881,16 +946,11 @@ int csv_fromQuery(
     const char **end_ptr,
     const char *headers)
 {
-    char filename[MAX_TABLE_LENGTH];
+    char filename[FILENAME_MAX];
 
-    int len = strlen(name);
-    if (strcmp(name + len - 4, ".csv") == 0)
+    if (csv_user_filename(name, filename, sizeof(filename)) != 0)
     {
-        strcpy(filename, name);
-    }
-    else
-    {
-        sprintf(filename, "%s.csv", name);
+        return -1;
     }
 
     FILE *f = fopen(filename, "w");

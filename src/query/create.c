@@ -129,7 +129,7 @@ int create_index_query(const char *query, const char **end_ptr)
     }
     else
     {
-        getQuotedToken(query, &index, index_name, MAX_TABLE_LENGTH);
+        getPathToken(query, &index, index_name, MAX_TABLE_LENGTH);
     }
 
     getToken(query, &index, keyword, MAX_FIELD_LENGTH);
@@ -140,7 +140,7 @@ int create_index_query(const char *query, const char **end_ptr)
         return -1;
     }
 
-    getQuotedToken(query, &index, table_name, MAX_TABLE_LENGTH);
+    getPathToken(query, &index, table_name, MAX_TABLE_LENGTH);
 
     skipWhitespace(query, &index);
 
@@ -259,7 +259,15 @@ static int create_index(
     columns[field_count].child_count = 0;
     columns[field_count].children = NULL;
 
-    char file_name[CSVDB_MAX_PATH_LEN + MAX_TABLE_LENGTH + MAX_FIELD_LENGTH + 16];
+    char expanded_index[FILENAME_MAX];
+    if (csvdb_expand_path(index_name, expanded_index, sizeof(expanded_index)) != 0)
+    {
+        fprintf(stderr, "Unable to expand path: '%s'\n", index_name);
+        return -1;
+    }
+    index_name = expanded_index;
+
+    char file_name[FILENAME_MAX + 16];
     const char *kind = unique_flag ? "unique" : "index";
     const struct CsvdbConfig *cfg = csvdb_config();
 
@@ -387,7 +395,7 @@ static int create_table_query(const char *query, const char **end_ptr)
 
     skipWhitespace(query, &index);
 
-    getQuotedToken(query, &index, table_name, MAX_TABLE_LENGTH);
+    getPathToken(query, &index, table_name, MAX_TABLE_LENGTH);
 
     skipWhitespace(query, &index);
 
@@ -524,7 +532,7 @@ static int create_view_query(const char *query, const char **end_ptr)
 
     skipWhitespace(query, &index);
 
-    getQuotedToken(query, &index, view_name, MAX_TABLE_LENGTH);
+    getPathToken(query, &index, view_name, MAX_TABLE_LENGTH);
 
     getToken(query, &index, keyword, MAX_FIELD_LENGTH);
 
@@ -536,8 +544,24 @@ static int create_view_query(const char *query, const char **end_ptr)
 
     skipWhitespace(query, &index);
 
-    char file_name[MAX_TABLE_LENGTH + 4];
-    sprintf(file_name, "%s.sql", view_name);
+    char expanded_view[FILENAME_MAX];
+    if (csvdb_expand_path(view_name, expanded_view, sizeof(expanded_view)) != 0)
+    {
+        fprintf(stderr, "Unable to expand path: '%s'\n", view_name);
+        return -1;
+    }
+
+    char file_name[FILENAME_MAX];
+    int view_path_len = snprintf(
+        file_name,
+        sizeof(file_name),
+        "%s.sql",
+        expanded_view);
+    if (view_path_len < 0 || (size_t)view_path_len >= sizeof(file_name))
+    {
+        fprintf(stderr, "Path too long: '%s'\n", view_name);
+        return -1;
+    }
 
     FILE *f = fopen(file_name, "w");
 
@@ -599,7 +623,7 @@ int insert_query(const char *query, const char **end_ptr)
 
     skipWhitespace(query, &index);
 
-    getQuotedToken(query, &index, table_name, MAX_TABLE_LENGTH);
+    getPathToken(query, &index, table_name, MAX_TABLE_LENGTH);
 
     skipWhitespace(query, &index);
 

@@ -14,6 +14,7 @@
 #include "repl.h"
 
 static int read_file(FILE *file, char **output);
+static const char *expand_cli_path(const char *path, char *buf, size_t buf_sz);
 static int is_long_option(const char *arg, const char *name);
 static int read_long_value(
     int argc,
@@ -31,6 +32,26 @@ const char *version_debug = "DEBUG";
 #else
 const char *version_debug = "";
 #endif
+
+/**
+ * Expand a leading ~ in a CLI path. Other paths are returned unchanged.
+ * Returns NULL on failure.
+ */
+static const char *expand_cli_path(const char *path, char *buf, size_t buf_sz)
+{
+    if (path[0] != '~')
+    {
+        return path;
+    }
+
+    if (csvdb_expand_path(path, buf, buf_sz) != 0)
+    {
+        fprintf(stderr, "Unable to expand path: '%s'\n", path);
+        return NULL;
+    }
+
+    return buf;
+}
 
 /**
  * True when `arg` is `name` or `name=...`.
@@ -186,6 +207,8 @@ int main(int argc, char *argv[])
     const char *format_val = NULL;
     const char *input_name = NULL;
     const char *output_name = NULL;
+    char input_buf[FILENAME_MAX];
+    char output_buf[FILENAME_MAX];
     char *buffer = NULL;
     char *write_ptr = NULL;
 
@@ -343,6 +366,7 @@ int main(int argc, char *argv[])
             }
 
             const char *filename = argv[++argi];
+            char script_buf[FILENAME_MAX];
 
             FILE *f;
 
@@ -352,7 +376,16 @@ int main(int argc, char *argv[])
             }
             else
             {
-                f = fopen(filename, "r");
+                const char *opened = expand_cli_path(
+                    filename,
+                    script_buf,
+                    sizeof(script_buf));
+                if (opened == NULL)
+                {
+                    return -1;
+                }
+
+                f = fopen(opened, "r");
 
                 if (!f)
                 {
@@ -409,6 +442,11 @@ int main(int argc, char *argv[])
         }
         else
         {
+            input_name = expand_cli_path(input_name, input_buf, sizeof(input_buf));
+            if (input_name == NULL)
+            {
+                return -1;
+            }
             // Swap the process's stdin for the file specified on the command
             // line.
             FILE *result = freopen(input_name, "r", stdin);
@@ -431,6 +469,15 @@ int main(int argc, char *argv[])
         }
         else
         {
+            output_name = expand_cli_path(
+                output_name,
+                output_buf,
+                sizeof(output_buf));
+            if (output_name == NULL)
+            {
+                return -1;
+            }
+
             output = fopen(output_name, "w");
 
             if (!output)

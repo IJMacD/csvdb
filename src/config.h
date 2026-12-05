@@ -63,4 +63,10 @@ int csvdb_parse_format(const char *format_val);
  */
 const char *csvdb_path_basename(const char *path);
 
+/**
+ * Expand a leading ~/ or a bare ~ to $HOME. Any other path is copied.
+ * ~user is not expanded. Returns 0 on success.
+ */
+int csvdb_expand_path(const char *in, char *out, size_t out_sz);
+
 #endif

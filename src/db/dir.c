@@ -8,6 +8,7 @@
 #include <unistd.h>
 
 #include "../structs.h"
+#include "../config.h"
 #include "../functions/date.h"
 
 static int max_count = 1000;
@@ -92,6 +93,18 @@ int dir_openDB (struct DB *db, const char *filename, char **resolved) {
     char path[MAX_TABLE_LENGTH];
     if (!extractDirPath(inner, path, sizeof(path))) {
         return -1;
+    }
+
+    if (path[0] == '~') {
+        char expanded[FILENAME_MAX];
+        if (csvdb_expand_path(path, expanded, sizeof(expanded)) != 0) {
+            return -1;
+        }
+        /* Room for the trailing slash makeDB appends. */
+        if (strlen(expanded) + 2 > sizeof(path)) {
+            return -1;
+        }
+        strcpy(path, expanded);
     }
 
     db->vfs = VFS_DIR;

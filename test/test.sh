@@ -431,6 +431,47 @@ if [[ "$(cat "$multi_out")" != "$multi_expected" ]]; then
 fi
 rm -f "$multi_sql" "$multi_out"
 
+# Unquoted '/' in table paths, and leading '~' expanded to $HOME.
+path_root=$(mktemp -d)
+mkdir -p "$path_root/sub/nested"
+printf 'n\n3\n' > "$path_root/sub/book.csv"
+printf 'n\n5\n' > "$path_root/phonebook.csv"
+printf 'n\n7\n' > "$path_root/sub/nested/inner.csv"
+
+path_q() {
+    local sql="$1"
+    local expected="$2"
+    local got
+    if ! got=$(cd "$path_root" && HOME="$path_root" "$CSVDB" -N -F csv "$sql" </dev/null); then
+        rm -rf "$path_root"
+        cli_die "path query failed: $sql"
+    fi
+    if [[ "$got" != "$expected" ]]; then
+        rm -rf "$path_root"
+        cli_die "path query [$sql] got [$got] expected [$expected]"
+    fi
+}
+
+path_q "SELECT n FROM sub/book.csv" "3"
+path_q "SELECT b.n FROM sub/book.csv AS b" "3"
+path_q "SELECT n FROM sub/nested/../book.csv" "3"
+path_q "SELECT n FROM ./phonebook.csv" "5"
+path_q "SELECT n FROM sub/book.csv WHERE n/1 = 3" "3"
+path_q "SELECT 8/2 FROM sub/book.csv" "4"
+path_q "SELECT n FROM ~/phonebook.csv" "5"
+path_q 'SELECT n FROM "~/phonebook.csv"' "5"
+path_q "SELECT n FROM ~/sub/book.csv" "3"
+path_q "SELECT n FROM ${path_root}/phonebook.csv" "5"
+path_q "SELECT n FROM sub/book.csv /* note */" "3"
+path_q "TABLE sub/book.csv" "3"
+
+if HOME="$path_root" "$CSVDB" -N -F csv "SELECT n FROM ~nosuchuser/phonebook.csv" </dev/null >/dev/null 2>&1; then
+    rm -rf "$path_root"
+    cli_die "~user path was accepted"
+fi
+
+rm -rf "$path_root"
+
 echo "csvdb version:" "$ver_flag" 
 
 echo
