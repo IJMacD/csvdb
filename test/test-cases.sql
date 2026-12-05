@@ -489,3 +489,12 @@ FROM information_schema.tables WHERE TABLE_NAME = 'SEQUENCE' SELECT table_name, 
 FROM INFORMATION_SCHEMA.TABLES WHERE table_type = 'VIEW' SELECT table_name ORDER BY table_name;
 FROM INFORMATION_SCHEMA.VIEWS WHERE table_name = 'view.sql' SELECT table_name, check_option, is_updatable;
 FROM INFORMATION_SCHEMA.VIEWS WHERE table_name = 'view.sql' SELECT LEFT(view_definition, 6);
+-- Select-list time difference formats as a duration; nested difference stays seconds
+SELECT '10:24:00' - '08:46:00';
+SELECT '08:46:00' - '10:24:00';
+SELECT '10:24:00' - '08:46:00' AS gap;
+SELECT ('10:24:00' - '08:46:00') / 60;
+SELECT '10:24:00' - '08:46:00' > 1000;
+SELECT '10:24:00' - 60;
+SELECT '00:00:10' - 70;
+SELECT CAST(-5880 AS DURATION), CAST(-90 AS DURATION), CAST(-30 AS DURATION);

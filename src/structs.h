@@ -550,12 +550,15 @@ struct DateTime
     unsigned char month;
     /** Day of month */
     unsigned char day;
-    /** Hour */
+    /**
+     * Hour. Negative, together with minute and second, when this value is a
+     * negative duration (see timeFromSeconds). sprintTime prints one minus.
+     */
     short hour;
-    /** Minute */
-    unsigned char minute;
-    /** Second */
-    unsigned char second;
+    /** Minute, normally 0–59. Negative for a negative duration. */
+    signed char minute;
+    /** Second, normally 0–59. Negative for a negative duration. */
+    signed char second;
     /**
      * Minutes east of UTC for the wall-clock fields above.
      * 0 = UTC. TZ_LOCAL = unknown/local (no conversion).

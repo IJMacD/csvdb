@@ -78,6 +78,11 @@ void datetimeFromUnix(struct DateTime *dt, time_t time);
 
 int timeInSeconds(struct DateTime *dt);
 
+/**
+ * Split a second count into hour/minute/second.
+ * A negative count keeps the sign on the components (timeInSeconds round-trips)
+ * and sprintTime prints one leading minus: -5880 → -01:38:00, -30 → -00:00:30.
+ */
 void timeFromSeconds(struct DateTime *dt, int seconds);
 
 /**

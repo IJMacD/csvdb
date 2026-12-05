@@ -483,7 +483,30 @@ int sprintDate(char *output, struct DateTime *dt)
 
 int sprintTime(char *output, struct DateTime *dt)
 {
-    return sprintf(output, "%02d:%02d:%02d", dt->hour, dt->minute, dt->second);
+    int hour = dt->hour;
+    int minute = dt->minute;
+    int second = dt->second;
+    int neg = hour < 0 || minute < 0 || second < 0;
+
+    if (hour < 0)
+    {
+        hour = -hour;
+    }
+    if (minute < 0)
+    {
+        minute = -minute;
+    }
+    if (second < 0)
+    {
+        second = -second;
+    }
+
+    if (neg)
+    {
+        return sprintf(output, "-%02d:%02d:%02d", hour, minute, second);
+    }
+
+    return sprintf(output, "%02d:%02d:%02d", hour, minute, second);
 }
 
 /**
@@ -702,14 +725,25 @@ int timeInSeconds(struct DateTime *dt)
 
 void timeFromSeconds(struct DateTime *dt, int seconds)
 {
+    /* Magnitude first so C's toward-zero % cannot leave minute/second negative
+     * while hour is a different sign (-5880 used to print as -1:-38:00). */
+    long mag = seconds < 0 ? -(long)seconds : (long)seconds;
+    int neg = seconds < 0;
+
     dt->year = 0;
     dt->month = 0;
     dt->day = 0;
-
-    dt->hour = seconds / 3600;
-    dt->minute = (seconds / 60) % 60;
-    dt->second = seconds % 60;
+    dt->hour = (short)(mag / 3600);
+    dt->minute = (signed char)((mag / 60) % 60);
+    dt->second = (signed char)(mag % 60);
     dt->tz_offset_minutes = TZ_LOCAL;
+
+    if (neg)
+    {
+        dt->hour = (short)-dt->hour;
+        dt->minute = (signed char)-dt->minute;
+        dt->second = (signed char)-dt->second;
+    }
 }
 
 static time_t timegmCompat(struct tm *tm)

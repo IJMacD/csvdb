@@ -1884,6 +1884,58 @@ static int rewriteDateIntervalArithmetic(struct Node *node)
 }
 
 /**
+ * True for a time literal ('HH:MM:SS', hours may be 2–4 digits) or the
+ * CURRENT_TIME named constant. Column names are not times at parse time.
+ */
+static int isTimeConstantNode(const struct Node *node)
+{
+    struct DateTime dt;
+
+    if (node == NULL ||
+        node->function != FUNC_UNITY ||
+        node->child_count != 0)
+    {
+        return 0;
+    }
+
+    if (node->field.index != FIELD_CONSTANT &&
+        strcmp(node->field.text, "CURRENT_TIME") != 0)
+    {
+        return 0;
+    }
+
+    return parseTime(node->field.text, &dt);
+}
+
+void wrapSelectTimeDifference(struct Node *node)
+{
+    struct Node *inner;
+
+    if (node == NULL ||
+        node->function != FUNC_SUB ||
+        node->child_count != 2)
+    {
+        return;
+    }
+
+    if (!isTimeConstantNode(&node->children[0]) ||
+        !isTimeConstantNode(&node->children[1]))
+    {
+        return;
+    }
+
+    inner = cloneNodeIntoChild(node);
+    inner->alias[0] = '\0';
+    /* FILTER stays on the select item. The clone must not free it too. */
+    inner->filter = NULL;
+
+    node->function = FUNC_CAST_DURATION;
+    node->field.text[0] = '\0';
+    node->field.index = FIELD_UNKNOWN;
+    node->field.table_id = TABLE_NONE;
+}
+
+/**
  * Keywords that may begin a csvdb query (declarative clause order, plus
  * VALUES / TABLE). Used to recognise `(…)` as a subquery rather than an
  * expression group. JOIN and similar mid-FROM tokens are not starts.

@@ -552,6 +552,10 @@ int parseQuery(struct Query *q, const char *query, const char **end_ptr)
                     skipWhitespace(query, &index);
                 }
 
+                /* Display-only. WHERE/ORDER parse through parseNode and must
+                 * keep time − time as a second count. */
+                wrapSelectTimeDifference(node);
+
                 if (query[index] != ',')
                 {
                     break;

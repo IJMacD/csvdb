@@ -376,10 +376,20 @@ WHERE (value = 1 OR value = 13) AND name != 'Nope';  -- both values, then AND
 | `datetime + n` / `n + datetime` | DateTime plus *n* seconds |
 | `datetime - n` | DateTime minus *n* seconds |
 | `datetime - datetime` | Second difference |
-| `time + n` / `time - n` | Time ± seconds |
-| `time + time` / `time - time` | Time sum / difference |
+| `time + n` / `time - n` | Time ± seconds, as `HH:MM:SS`. A negative result is `-HH:MM:SS` |
+| `time + time` | Time sum, as `HH:MM:SS` |
+| `time - time` | Second difference. When this subtraction is a whole select item and both operands are time constants (or `CURRENT_TIME`), the result is shown with `CAST(… AS DURATION)` |
 
 `n` may be a plain integer or an `INTERVAL` constant (e.g. `CURRENT_DATE + INTERVAL 1 WEEK`). Day-scale intervals (`DAY`, `WEEK`) produce day counts; second-scale intervals (`HOUR`, `MINUTE`, `SECOND`) produce seconds — matching the `+`/`-` rules above. Calendar-unit intervals (`MONTH`, `YEAR`, `MILLENNIUM`, …) also work with `+`/`-` (e.g. `CURRENT_DATE + INTERVAL 1 MONTH`), or use `DATE_ADD` / `DATE_SUB` explicitly. Quoted ISO-8601 periods (`'P1Y'`, `'P1Y2M'`, `'P2W'`, `'PT15M'`, `'-P1Y'`) add or subtract with dates and datetimes the same way. Periods can be scaled by an integer (`'P1Y6M' * 2` → `'P2Y12M'`; also `2 * 'P1Y6M'`, `'P1Y' * -1`), so `CURRENT_DATE + 'P1Y6M' * 2` works via normal `*`/`+` precedence.
+
+A select item that is exactly two time constants (or `CURRENT_TIME`) subtracted is formatted as a duration. The same subtraction nested under another operator stays a second count, so it can still be divided or compared.
+
+```sql
+SELECT '10:24:00' - '08:46:00';         -- 01:38:00
+SELECT '08:46:00' - '10:24:00';         -- -01:38:00
+SELECT '00:00:10' - 70;                 -- -00:01:00
+SELECT ('10:24:00' - '08:46:00') / 60;  -- 98
+```
 
 ### Date / time formats
 
@@ -389,7 +399,7 @@ WHERE (value = 1 OR value = 13) AND name != 'Nope';  -- both values, then AND
 | Datetime (local / unzoned) | `YYYY-MM-DDTHH:MM:SS` |
 | Datetime (UTC) | `YYYY-MM-DDTHH:MM:SSZ` |
 | Datetime (offset) | `YYYY-MM-DDTHH:MM:SS+09:00`, `…-05:30` — parsed, converted to UTC for storage |
-| Time / duration | `HH:MM:SS` (hours may have 2–4 digits) |
+| Time / duration | `HH:MM:SS` (hours may have 2–4 digits). A negative duration has one leading minus: `-01:38:00`, `-00:00:30` |
 
 UTC results format with a trailing `Z`. Local-offset results (e.g. `NOW(LOCAL)`, `AT_TIME_ZONE(…, LOCAL)`) format as `±HH:MM` (including `+00:00` when the offset is zero). Untagged datetimes are “local” (no zone); `AT_TIME_ZONE` cannot convert them.
 
@@ -595,6 +605,7 @@ INTERVAL(expr)            -- same as CAST(expr AS INT)
 | `INT` / `INTERVAL` | Integer string (via `strtol`, so leading digits of floats like `'3.7'` → `3`) | Integer string |
 | `INT` / `INTERVAL` | Duration / time `HH:MM:SS` (2–4 digit hours) | Total seconds |
 | `DURATION` | Integer string (seconds) | `HH:MM:SS` |
+| `DURATION` | Negative integer (seconds) | `-HH:MM:SS` |
 | `DURATION` | Already a time `HH:MM:SS` | Unchanged |
 
 ### Aggregates
