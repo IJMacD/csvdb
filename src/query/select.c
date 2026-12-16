@@ -34,14 +34,19 @@ static int information_query(const char *table, FILE *output);
 
 static int populate_tables(struct Query *q);
 
-static int resolveNode(struct Query *query, struct Node *node, enum AliasSearchMode allow_aliases);
+static int resolveNode(
+    struct Query *query,
+    struct Node *node,
+    enum AliasSearchMode allow_aliases,
+    int alias_limit);
 
 static int foldUncorrelatedSubquery(struct Node *node);
 
 static int resolveQuantifiedOperator(
     struct Query *query,
     struct Node *node,
-    enum AliasSearchMode allow_aliases);
+    enum AliasSearchMode allow_aliases,
+    int alias_limit);
 
 static int foldUncorrelatedQuantified(struct Node *node);
 
@@ -381,11 +386,12 @@ int process_query(
     }
 #endif
 
-    // Populate SELECT fields first so that aliases can be used in WHERE or
-    // ORDER BY clauses
+    // Populate SELECT fields left-to-right so later columns (and WHERE /
+    // ORDER BY / etc.) can reference earlier SELECT aliases. Only prior
+    // columns are searchable here to avoid cycles / forward references.
     for (int i = 0; i < q->column_count; i++)
     {
-        result = resolveNode(q, &q->column_nodes[i], NO_ALIASES);
+        result = resolveNode(q, &q->column_nodes[i], ALIASES_FIRST, i);
         if (result < 0)
         {
             return result;
@@ -414,7 +420,7 @@ int process_query(
 
         // Resolve the whole predicate so OPERATOR_ANY/ALL can fold multi-row
         // subqueries (resolving children alone would scalar-fold the RHS).
-        result = resolveNode(q, predicate, ALIASES_FIRST);
+        result = resolveNode(q, predicate, ALIASES_FIRST, q->column_count);
 
         if (result < 0)
         {
@@ -465,7 +471,7 @@ int process_query(
     // Populate ORDER BY columns
     for (int i = 0; i < q->order_count; i++)
     {
-        result = resolveNode(q, &q->order_nodes[i], ALIASES_FIRST);
+        result = resolveNode(q, &q->order_nodes[i], ALIASES_FIRST, q->column_count);
         if (result < 0)
         {
             fprintf(stderr, "Unable to resolve ORDER BY node %i\n", i);
@@ -476,7 +482,7 @@ int process_query(
     // Populate GROUP BY columns
     for (int i = 0; i < q->group_count; i++)
     {
-        result = resolveNode(q, &q->group_nodes[i], ALIASES_LAST);
+        result = resolveNode(q, &q->group_nodes[i], ALIASES_LAST, q->column_count);
         if (result < 0)
         {
             fprintf(stderr, "Unable to resolve GROUP BY node %i\n", i);
@@ -489,7 +495,7 @@ int process_query(
     {
         struct Node *predicate = &q->having_nodes[i];
 
-        result = resolveNode(q, predicate, ALIASES_FIRST);
+        result = resolveNode(q, predicate, ALIASES_FIRST, q->column_count);
         if (result < 0)
         {
             fprintf(stderr, "Unable to resolve HAVING node %i\n", i);
@@ -500,7 +506,7 @@ int process_query(
     // Populate DISTINCT ON columns
     for (int i = 0; i < q->distinct_count; i++)
     {
-        result = resolveNode(q, &q->distinct_nodes[i], ALIASES_FIRST);
+        result = resolveNode(q, &q->distinct_nodes[i], ALIASES_FIRST, q->column_count);
         if (result < 0)
         {
             fprintf(stderr, "Unable to resolve DISTINCT ON node %i\n", i);
@@ -1417,7 +1423,7 @@ static int populate_tables(struct Query *q)
         if (
             table->join.function != OPERATOR_ALWAYS && table->join.function != FUNC_UNITY)
         {
-            result = resolveNode(q, &table->join, NO_ALIASES);
+            result = resolveNode(q, &table->join, NO_ALIASES, 0);
             if (result < 0)
             {
                 return result;
@@ -1541,17 +1547,6 @@ static int find_field(
     return 0;
 }
 
-/**
- * Will resolve a field name to a table_id and column_id.
- * Will also evaluate constant values.
- * Safe to call multiple times on same column.
- *
- * @param query
- * @param node
- * @param allow_aliases 0 = do not search aliases; 1 = search aliases before
- * tables; 2 = search aliases after tables
- * @returns 0 on success
- */
 /**
  * True if this node tree contains non-deterministic functions that must not
  * be constant-folded across outer rows.
@@ -2038,7 +2033,8 @@ static int foldUncorrelatedQuantified(struct Node *node)
 static int resolveQuantifiedOperator(
     struct Query *query,
     struct Node *node,
-    enum AliasSearchMode allow_aliases)
+    enum AliasSearchMode allow_aliases,
+    int alias_limit)
 {
     if (node->child_count != 2)
     {
@@ -2046,7 +2042,7 @@ static int resolveQuantifiedOperator(
         return -1;
     }
 
-    int result = resolveNode(query, &node->children[0], allow_aliases);
+    int result = resolveNode(query, &node->children[0], allow_aliases, alias_limit);
     if (result < 0)
     {
         return -1;
@@ -2057,7 +2053,7 @@ static int resolveQuantifiedOperator(
     struct Node *right = &node->children[1];
     if (right->function != FUNC_SUBQUERY)
     {
-        result = resolveNode(query, right, allow_aliases);
+        result = resolveNode(query, right, allow_aliases, alias_limit);
         if (result < 0)
         {
             return -1;
@@ -2067,7 +2063,19 @@ static int resolveQuantifiedOperator(
     return foldUncorrelatedQuantified(node);
 }
 
-static int resolveNode(struct Query *query, struct Node *node, enum AliasSearchMode allow_aliases)
+/**
+ * Resolve field names on a node tree.
+ *
+ * @param allow_aliases NO_ALIASES / ALIASES_FIRST / ALIASES_LAST
+ * @param alias_limit exclusive upper bound on SELECT column indices that may
+ *        be used as aliases (pass column_count for all; pass i when resolving
+ *        SELECT column i so only prior aliases are visible)
+ */
+static int resolveNode(
+    struct Query *query,
+    struct Node *node,
+    enum AliasSearchMode allow_aliases,
+    int alias_limit)
 {
     // Uncorrelated scalar subqueries fold to constants; correlated ones are
     // left as FUNC_SUBQUERY for per-row clone/eval.
@@ -2078,12 +2086,12 @@ static int resolveNode(struct Query *query, struct Node *node, enum AliasSearchM
 
     if (node->function == OPERATOR_ANY || node->function == OPERATOR_ALL)
     {
-        return resolveQuantifiedOperator(query, node, allow_aliases);
+        return resolveQuantifiedOperator(query, node, allow_aliases, alias_limit);
     }
 
     if (node->filter != NULL)
     {
-        int result = resolveNode(query, node->filter, allow_aliases);
+        int result = resolveNode(query, node->filter, allow_aliases, alias_limit);
         if (result < 0)
             return -1;
     }
@@ -2092,7 +2100,7 @@ static int resolveNode(struct Query *query, struct Node *node, enum AliasSearchM
     {
         for (int i = 0; i < node->child_count; i++)
         {
-            int result = resolveNode(query, &node->children[i], allow_aliases);
+            int result = resolveNode(query, &node->children[i], allow_aliases, alias_limit);
             if (result < 0)
                 return -1;
         }
@@ -2123,11 +2131,20 @@ static int resolveNode(struct Query *query, struct Node *node, enum AliasSearchM
         return result;
     }
 
+    if (alias_limit > query->column_count)
+    {
+        alias_limit = query->column_count;
+    }
+    if (alias_limit < 0)
+    {
+        alias_limit = 0;
+    }
+
     // Check for aliases first
     if (
         allow_aliases == 1 && node->function == FUNC_UNITY && node->field.index == FIELD_UNKNOWN && node->field.text[0] != '\0')
     {
-        for (int i = 0; i < query->column_count; i++)
+        for (int i = 0; i < alias_limit; i++)
         {
             if (
                 node != (struct Node *)&query->column_nodes[i] && strcmp(node->field.text, query->column_nodes[i].alias) == 0)
@@ -2153,7 +2170,7 @@ static int resolveNode(struct Query *query, struct Node *node, enum AliasSearchM
     if (
         allow_aliases == 2 && node->function == FUNC_UNITY && node->field.index == FIELD_UNKNOWN && node->field.text[0] != '\0')
     {
-        for (int i = 0; i < query->column_count; i++)
+        for (int i = 0; i < alias_limit; i++)
         {
             if (
                 node != (struct Node *)&query->column_nodes[i] && strcmp(node->field.text, query->column_nodes[i].alias) == 0)

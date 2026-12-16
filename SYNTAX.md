@@ -67,11 +67,13 @@ SELECT LEFT(*, 2) AS left_ FROM test LIMIT 5;   -- one result column per table c
 SELECT COUNT(*) FILTER (WHERE id % 2 = 0) AS even FROM test;
 SELECT DISTINCT name FROM suits ORDER BY name;
 SELECT DISTINCT ON (key) key, label FROM dupes ORDER BY key ASC, label ASC;
+SELECT COMPLEX(value-4, value) AS a, SQRT(a) AS b, POW(b, 3) FROM SEQUENCE WHERE value < 10;
 ```
 
 - `*` expands to all columns of the involved tables.
 - `table.*` expands one table’s columns.
 - Column aliases: `AS alias` or (for a single double-quoted identifier) the quoted name.
+- Later SELECT expressions may reference earlier SELECT aliases (left-to-right). Forward references and cycles are rejected.
 - Aggregate expressions may take `FILTER (WHERE <predicate>)`.
 - `SELECT DISTINCT` removes duplicate result rows (not combined with `GROUP BY` / aggregates).
 - `SELECT DISTINCT ON (exprs)` keeps the first row of each peer group after sorting; pair with `ORDER BY` that starts with the same expressions.

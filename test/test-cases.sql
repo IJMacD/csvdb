@@ -503,3 +503,6 @@ SELECT -.5 AS frac, - 2 AS spaced, 1 + -3 AS after_op;
 SELECT -b * 3 AS mul, -(b * 3) AS group_mul, -b + 3 AS add, 2 * -b + 3 AS prec, - -b AS dbl, -SQRT(-1) AS neg_i FROM (SELECT 4 AS b) AS t;
 SELECT (-b + SQRT(b * b - 4 * a * c)) / (2 * a) AS pos, (-b - SQRT(b * b - 4 * a * c)) / (2 * a) AS neg FROM (SELECT 1 AS a, 0 AS b, 1 AS c) AS t;
 FROM (SELECT 4 AS b) AS t WHERE -b < 0 AND -b * 2 = -8 SELECT b;
+-- SELECT-list aliases may be referenced by later columns (left-to-right)
+FROM SEQUENCE WHERE value < 10 SELECT COMPLEX(value-4,value) AS a, SQRT(a) AS b, POW(b, 3);
+FROM SEQUENCE WHERE value < 3 SELECT value AS a, a + 1 AS b, b * 2 AS c;
